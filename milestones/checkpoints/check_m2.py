@@ -24,5 +24,5 @@ with closing(t.connect(db)) as c:
     assert t.rows(
         c,
         "SELECT decision,generation,count(*) FROM cache_entries JOIN false_positive_appeals USING(tenant_id,account_id) WHERE status='approved' GROUP BY 1,2",
-    ) == [("ALLOW", t.gen(c), 18)]
+    ) == [("ALLOW", t.gen(c), 40)]
 print("M2 PASSED")

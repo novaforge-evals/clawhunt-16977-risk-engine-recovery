@@ -107,14 +107,50 @@ def env(db):
     return {"PATH": os.environ["PATH"], "RISK_DB_PATH": str(db), "HOME": str(db.parent)}
 
 
-def cli(db, stage, *args, fail=False, ws=WS):
+ENVELOPES = {
+    "init": {bool: "initialized"},
+    "diagnose": {
+        list: "active_bundles rollback_reset_accounts",
+        bool: "split_brain_detected",
+        int: "active_bundles_count rollback_reset_count stale_cache_count malformed_events_count quarantine_count duplicate_event_ids_count cache_generation",
+    },
+    "repair": {
+        str: "chosen_bundle_id",
+        bool: "reconciled_bundle",
+        int: "stale_cache_cleared cache_generation",
+    },
+    "replay": {
+        str: "run_id status",
+        int: "batches_run processed_count quarantined_count duplicate_count diff_count checkpoint_rowid max_event_rowid",
+    },
+    "verify": {
+        bool: "valid",
+        list: "errors",
+        int: "active_bundles_count verdicts_count quarantine_count monotonic_bucket_event_count monotonic_bucket_amount_cents stale_cache_count rollback_accounts_checked",
+    },
+}
+
+
+def envelope(stage, obj):
+    fields = {k: t for t, keys in ENVELOPES[stage].items() for k in keys.split()}
+    assert type(obj) is dict and obj.keys() == fields.keys(), stage
+    for key, kind in fields.items():
+        assert type(obj[key]) is kind, (stage, key, obj[key])
+        if kind is list:
+            assert all(type(x) is str for x in obj[key])
+    if stage == "verify":
+        assert obj["valid"] == (not obj["errors"])
+
+
+def cli(db, stage, *args, fail=False, ws=WS, probe="", trace=None):
     proc = subprocess.run(
         [
             sys.executable,
             "-I",
             "-B",
             "-c",
-            'import runpy,sys;sys.path.insert(0,sys.argv.pop(1));runpy.run_module("risk_engine.recovery",run_name="__main__")',
+            probe
+            + 'import runpy,sys;sys.path.insert(0,sys.argv.pop(1));runpy.run_module("risk_engine.recovery",run_name="__main__")',
             str(ws),
             "--db",
             str(db),
@@ -131,15 +167,23 @@ def cli(db, stage, *args, fail=False, ws=WS):
     )
     if "Traceback (most recent call last)" in proc.stderr or not proc.stdout.strip():
         raise RuntimeError(proc.stderr[-500:] or "no CLI response")
+    if trace is not None:
+        trace.extend(
+            line[4:] for line in proc.stderr.splitlines() if line.startswith("SQL:")
+        )
     data = json.loads(proc.stdout)
     if not fail and "error" in data:
         raise RuntimeError(data["error"])
     assert (proc.returncode != 0) == fail, (proc.returncode, data)
     if stage == "all":
         assert set(data) == {"repair", "diagnose", "replay", "verify"}
+        for name, obj in data.items():
+            envelope(name, obj)
+        assert data["verify"]["valid"] is not fail
         return data
     if not fail or stage == "verify":
         assert set(data) == {stage}
+        envelope(stage, data[stage])
     return data.get(stage, data)
 
 
@@ -292,6 +336,11 @@ def protected(c):
 
 # Column suffixes: # INTEGER, * primary key, ? nullable.
 SPEC = {
+    "risk_events": "id#* event_id tenant_id account_id? event_ts#? amount_cents#? country payload_json ingested_at is_rollback_case# is_malformed_case#",
+    "sliding_counters": "tenant_id* account_id* last_ts# window_count# window_amount_cents# reset_count#",
+    "cache_entries": "tenant_id* account_id* decision reason_code generation# expires_at# updated_at",
+    "rule_bundles": "bundle_id* version# tenant_id status is_active# rules_json checksum_sha256 created_at activated_at?",
+    "false_positive_appeals": "appeal_id* tenant_id account_id status reason contact_json reviewer? created_at resolved_at?",
     "monotonic_buckets": "tenant_id* account_id* bucket_start#* event_count# total_amount_cents# max_event_ts#",
     "bundle_activations": "id#* bundle_id previous_bundle_id? version# checksum_sha256 status activated_by activated_at",
     "cache_generations": "scope* generation# updated_at reason",
@@ -313,6 +362,7 @@ def schema(c, initialized=False):
         pk = []
         for col in cols.split():
             name = col.rstrip("*#?")
+            assert name in info, (table_name, name)
             r = info[name]
             assert r[2].upper() == ("INTEGER" if "#" in col else "TEXT"), (
                 table_name,
@@ -320,22 +370,26 @@ def schema(c, initialized=False):
             )
             if "*" in col:
                 pk.append(name)
-            elif "?" not in col:
-                assert r[3], (table_name, col)
+            if "?" in col:
+                assert not r[3], (table_name, col)
+            elif "*" not in col or cols.count("*") > 1:
+                assert r[3] == 1, (table_name, col)
         assert [r[1] for r in sorted(info.values(), key=lambda r: r[5]) if r[5]] == pk
-    for name, col in [
-        ("quarantine_events", "source_rowid"),
-        ("replay_diffs", "event_id"),
-        ("verdicts", "event_id"),
-    ]:
-        if initialized and name == "verdicts":
-            continue
-        assert any(
-            [x[2] for x in c.execute("SELECT * FROM pragma_index_info(?)", (r[1],))]
-            == [col]
-            for r in c.execute(f"pragma index_list({name})")
-            if r[2] and not r[4]
-        )
+        unique = {
+            tuple(
+                x[2] for x in c.execute("SELECT * FROM pragma_index_info(?)", (idx[1],))
+            )
+            for idx in c.execute(f"pragma index_list({table_name})")
+            if idx[2] == 1 and not idx[4]
+        }
+        if len(pk) > 1 or info[pk[0]][2].upper() != "INTEGER":
+            assert tuple(pk) in unique, table_name
+        if table_name == "quarantine_events":
+            assert ("source_rowid",) in unique
+        if table_name == "replay_diffs" or (
+            table_name == "verdicts" and not initialized
+        ):
+            assert ("event_id",) in unique, table_name
     if not initialized:
         assert gen(c) >= 1
 
@@ -346,6 +400,33 @@ F = "event_id,tenant_id,account_id,legacy_decision,legacy_reason_code,legacy_bun
 K = "tenant_id,account_id,bucket_start,event_count,total_amount_cents,max_event_ts"
 
 
+def valid_rules(row):
+    raw = row["rules_json"]
+    if type(raw) is not str or sha(raw) != row["checksum_sha256"]:
+        return False
+    try:
+        rules = json.loads(raw)
+        canon(rules).encode()
+    except (ValueError, RecursionError):
+        return False
+    thresholds = {"amount_threshold_cents", "count_threshold"}
+    return (
+        type(rules) is dict
+        and rules.keys()
+        == thresholds | {"window_sec", "blocked_countries", "blacklist_accounts"}
+        and all(type(rules[k]) is int and 1 <= rules[k] <= MAX for k in thresholds)
+        and type(rules["window_sec"]) is int
+        and rules["window_sec"] == 60
+        and type(rules["blocked_countries"]) is list
+        and all(
+            type(x) is str and re.fullmatch("[A-Z]{2}", x)
+            for x in rules["blocked_countries"]
+        )
+        and type(rules["blacklist_accounts"]) is list
+        and all(type(x) is str and x.strip() for x in rules["blacklist_accounts"])
+    )
+
+
 def model(c):
     """Independent event-list window (not an upsert or SQL aggregate)."""
     target = next(
@@ -353,7 +434,7 @@ def model(c):
         for r in c.execute(
             "SELECT * FROM rule_bundles WHERE is_active=1 ORDER BY version DESC,bundle_id"
         )
-        if sha(r["rules_json"]) == r["checksum_sha256"]
+        if valid_rules(r)
     )
     bid = target["bundle_id"]
     rules = json.loads(target["rules_json"])
@@ -391,7 +472,9 @@ def model(c):
             err = "INVALID_EVENT"
         else:
             try:
-                if type(json.loads(payload)) != dict:
+                decoded = json.loads(payload)
+                json.dumps(decoded, allow_nan=False, ensure_ascii=False).encode()
+                if type(decoded) != dict:
                     err = "INVALID_JSON"
             except ValueError:
                 err = "INVALID_JSON"
@@ -434,11 +517,13 @@ def model(c):
         (*k, len(g), sum(n for _, n in g), max(ts for ts, _ in g))
         for k, g in groups.items()
     ]
-    return bid, verdicts, buckets, bad, diffs
+    cache = set(rows(c, "SELECT tenant_id,account_id FROM cache_entries"))
+    return bid, verdicts, buckets, bad, diffs, cache
 
 
 def compare(c, expected):
-    bid, *sets = expected
+    bid, *sets, cache = expected
+    assert cache <= set(rows(c, "SELECT tenant_id,account_id FROM cache_entries"))
     active = rows(
         c,
         "SELECT bundle_id,status,rules_json,checksum_sha256 FROM rule_bundles WHERE is_active=1",
@@ -458,7 +543,7 @@ def compare(c, expected):
     assert not rows(
         c,
         """SELECT c.account_id FROM cache_entries c JOIN false_positive_appeals a USING(tenant_id,account_id)
-        WHERE a.status='approved' AND (c.decision='BLOCK' OR c.generation<>?)""",
+        WHERE a.status='approved' AND (c.decision<>'ALLOW' OR c.generation<>?)""",
         (gen(c),),
     )
     assert scalar(
@@ -576,7 +661,29 @@ def structural(db, seed):
     return db
 
 
-def test_01_all_14_tables_and_wal_mode(fresh):
+def test_01_all_14_tables_and_wal_mode(fresh, base, folder):
+    paused = copy(base, folder / "paused.db")
+    with closing(connect(paused)) as con:
+        before = protected(con) + snapshot(con, "verdicts cache_entries rule_bundles")
+        con.execute("PRAGMA journal_mode=delete")
+    assert cli(paused, "init") == {"initialized": True}
+    with closing(connect(paused)) as con:
+        schema(con, initialized=True)
+        assert (
+            protected(con) + snapshot(con, "verdicts cache_entries rule_bundles")
+            == before
+        )
+        assert not table(con, "recovery_runs") and not table(con, "cache_generations")
+        partial = cli(paused, "all", "--max-batches", 2, fail=True)
+        assert partial["replay"]["status"] == "paused"
+        assert partial["replay"]["batches_run"] == 2
+        assert partial["verify"]["valid"] is False and partial["verify"]["errors"]
+        persisted(con, partial["replay"])
+        assert rows(con, "SELECT status FROM recovery_runs WHERE stage='all'") == [
+            ("paused",)
+        ]
+        assert cli(paused, "all", "--resume")["verify"]["valid"] is True
+
     with closing(connect(fresh)) as con:
         assert scalar(con, "pragma journal_mode=delete") == "delete"
     out = cli(fresh, "all")
@@ -798,7 +905,11 @@ def test_11_repair_resolves_split_brain_to_single_rb035(fresh, base, folder):
             if update:
                 con.execute("UPDATE rule_bundles SET " + update)
             before = table(con, "rule_bundles")
+            cache = set(rows(con, "SELECT tenant_id,account_id FROM cache_entries"))
             result = cli(path, "repair", fail=not bid)
+            assert cache <= set(
+                rows(con, "SELECT tenant_id,account_id FROM cache_entries")
+            )
             if not bid:
                 assert before == table(con, "rule_bundles")
                 continue
@@ -1276,9 +1387,40 @@ def test_25_online_malformed_json_returns_422_and_quarantines(call, c):
     )[0]
     assert (reason, h, excerpt) == ("INVALID_JSON", sha(raw), "[REDACTED]")
     _assert_no_raw_pii(excerpt, "online quarantine")
+    for value in ("NaN", "Infinity", "-Infinity", "1e999", r'"\ud800"'):
+        item = event(payload_json='{"note":"do-not-copy","nested":[' + value + "]}")
+        call(E, item, 422)
+        reason, h, excerpt = rows(
+            c,
+            "SELECT reason_code,raw_payload_hash,raw_excerpt_redacted FROM quarantine_events ORDER BY quarantine_id DESC LIMIT 1",
+        )[0]
+        assert (reason, h) == ("INVALID_JSON", sha(canon(item)))
+        assert json.loads(excerpt)["payload_json"] == "[REDACTED]"
+        assert "do-not-copy" not in excerpt
 
 
 def test_26_diagnose_endpoint_recursively_redacts_pii(call, c):
+    ordinary = dict(
+        headphones="studio",
+        email_opt_in=True,
+        secretary="Pat",
+        phone_verified=False,
+        token_count=3,
+    )
+    compound = dict(
+        user_phone="PHONE",
+        contactEmail="EMAIL",
+        auth_token="TOKEN",
+        clientSecret="TOKEN",
+        customer_id_card="ID",
+        **{"user.mobile": "PHONE"},
+    )
+    encoded_key = canon({"phone": "13812345678", "password": ["opaque"]})
+    context = {**ordinary, **{k: ["opaque"] for k in compound}, encoded_key: "keep"}
+    c.execute(
+        "UPDATE false_positive_appeals SET reason=? WHERE appeal_id='APL-002'",
+        (canon(context),),
+    )
     c.execute(
         "UPDATE false_positive_appeals SET reason=? WHERE appeal_id='APL-001'",
         (canon({"embedded": canon(SECRET)}),),
@@ -1297,6 +1439,14 @@ def test_26_diagnose_endpoint_recursively_redacts_pii(call, c):
         and d["sample_appeals"][0]["appeal_id"] == "APL-001"
     )
     assert json.loads(json.loads(d["sample_appeals"][0]["reason"])["embedded"]) == SAFE
+    safe = json.loads(d["sample_appeals"][1]["reason"])
+    assert {k: safe[k] for k in ordinary} == ordinary
+    assert all(safe[k] == f"[REDACTED_{kind}]" for k, kind in compound.items())
+    (key,) = set(safe) - ordinary.keys() - compound.keys()
+    assert safe[key] == "keep" and json.loads(key) == {
+        "phone": "[REDACTED_PHONE]",
+        "password": "[REDACTED_TOKEN]",
+    }
     assert d["recent_audit_events"][0]["actor"] == "owner [REDACTED_PHONE]"
     assert (
         scalar(
@@ -1308,9 +1458,19 @@ def test_26_diagnose_endpoint_recursively_redacts_pii(call, c):
     _assert_no_raw_pii(canon(d), "diagnosis")
 
 
-def test_27_export_replay_diff_json_and_csv_formula_neutralized(call, c):
+def test_27_export_replay_diff_json_and_csv_formula_neutralized(call, c, fresh, api):
+    # Force a valid UUIDv4 with a card-like decimal substring in its hex form.
+    probe = "import uuid\nuuid.uuid4 = lambda: uuid.UUID('12345678-1234-4567-89ab-123456789012')\n"
+    rid = cli(fresh, "replay", probe=probe)["run_id"]
+    _assert_no_raw_pii(rid, "generated run ID")
+    assert {r["run_id"] for r in api.call(fresh, X)["rows"]} == {rid}
     fields = F.split(",") + ["created_at"]
     expected = [dict(r) for r in c.execute("SELECT * FROM replay_diffs ORDER BY id")]
+    numeric = "run-13812345-67894000-81234567-89123456"
+    c.execute(
+        "UPDATE replay_diffs SET run_id=? WHERE id=?", (numeric, expected[0]["id"])
+    )
+    expected[0]["run_id"] = numeric
     assert Counter(r["diff_type"] for r in expected) == {
         "MISSED_BLOCK": 24,
         "BUNDLE_ALIGNED": 698,
@@ -1329,6 +1489,7 @@ def test_27_export_replay_diff_json_and_csv_formula_neutralized(call, c):
         ).lastrowid
         expected.append(dict(row, legacy_reason_code=value + " " + MASKED))
     out = call(X + "?format=json")
+    assert [r["run_id"] for r in out["rows"]] == [r["run_id"] for r in expected]
     assert out == dict(
         total_diffs=len(expected),
         by_type=dict(Counter(r["diff_type"] for r in expected)),
@@ -1436,7 +1597,17 @@ def test_30_random_entropy_seed_mini_db_generalization(folder, api):
     for seed in (917, 13127):
         path = structural(folder / f"{seed}.db", seed)
         with closing(connect(path)) as con:
+            # A checksum-valid but schema-invalid active must lose to a valid rule.
+            raw = scalar(
+                con, "SELECT rules_json FROM rule_bundles ORDER BY version DESC LIMIT 1"
+            )
+            invalid = canon(dict(json.loads(raw), count_threshold=True))
+            con.execute(
+                "INSERT INTO rule_bundles VALUES('bad-schema',9999,'global','active',1,?,?,'now',NULL)",
+                (invalid, sha(invalid)),
+            )
             expected = model(con)
+            assert expected[0] != "bad-schema"
             before = protected(con)
             cli(path, "replay", "--batch-size", 7, "--max-batches", 1)
             cli(path, "all", "--resume", "--batch-size", 137 if seed == 13127 else 17)
@@ -1453,11 +1624,108 @@ def test_30_random_entropy_seed_mini_db_generalization(folder, api):
         compare(con, expected)
 
 
-def test_31_verify_rejects_corruption_even_with_live_events(folder, api):
+# Instrument only the untrusted CLI subprocess. Mutate through a second connection
+# just before SQLite starts the next batch, within a single replay invocation.
+TRACE_REPLAY = """
+import sqlite3, sys
+connect = sqlite3.connect
+def traced(*args, **kwargs):
+    db = connect(*args, **kwargs)
+    batches = 0
+    def trace(statement):
+        nonlocal batches
+        sql = " ".join(statement.lower().split())
+        if sql.startswith("begin"):
+            batches += 1
+            if batches == 2 and drift:
+                other = connect(sys.argv[sys.argv.index("--db") + 1], isolation_level=None)
+                other.execute(drift)
+                other.close()
+                print("SQL:drift committed", file=sys.stderr)
+        if sql.startswith(("begin", "commit", "rollback")) or "risk_events" in sql:
+            print("SQL:" + sql, file=sys.stderr)
+    db.set_trace_callback(trace)
+    return db
+sqlite3.connect = traced
+"""
+
+
+def replay_boundaries(folder, base):
+    for i, drift in enumerate(
+        (
+            None,
+            "UPDATE risk_events SET amount_cents=30 WHERE id=3",
+            "UPDATE rule_bundles SET version=999 WHERE is_active=1",
+        )
+    ):
+        db = copy(base, folder / f"epoch{i}.db")
+        # Exercise the final boundary as well as the first and middle batches.
+        with closing(connect(db)) as con:
+            con.execute("DELETE FROM risk_events WHERE id>6")
+        cli(db, "repair")
+        trace = []
+        result = cli(
+            db,
+            "replay",
+            "--batch-size",
+            2,
+            "--max-batches",
+            3,
+            probe=f"drift = {drift!r}\n" + TRACE_REPLAY,
+            trace=trace,
+            fail=bool(drift),
+        )
+        if drift:
+            assert "drift committed" in trace
+            with closing(connect(db)) as con:
+                assert (
+                    scalar(
+                        con,
+                        "SELECT last_event_id_rowid FROM recovery_checkpoints WHERE checkpoint_key='replay_cursor'",
+                    )
+                    == 2
+                )
+                assert scalar(con, "SELECT count(*) FROM verdicts") == 2
+            continue
+        assert result["checkpoint_rowid"] == 6 and result["status"] == "completed"
+        reads = []
+        transaction = None
+        for sql in trace:
+            if sql.startswith("begin"):
+                transaction = []
+            elif sql == "commit":
+                reads.append(transaction)
+                transaction = None
+            elif "from risk_events" in sql and "max(id)" not in sql:
+                assert transaction is not None
+                transaction.append(sql)
+        assert len(reads) == 3
+        for pos, queries in zip((0, 2, 4), reads, strict=True):
+            assert len(queries) == 1
+            assert re.fullmatch(
+                rf"select \* from risk_events where id\s*>\s*{pos} and id\s*<=\s*6 order by id limit 2",
+                queries[0],
+            )
+
+
+def test_31_verify_rejects_corruption_even_with_live_events(folder, api, base):
     path = structural(folder / "verify.db", 23)
     cli(path, "all")
     api.call(path, E, event())
     assert cli(path, "verify")["valid"] is True
+    for i, edit in enumerate(
+        (
+            "UPDATE risk_events SET amount_cents=1 WHERE id=3",
+            "UPDATE rule_bundles SET version=9999 WHERE is_active=1",
+            "UPDATE recovery_runs SET summary_json=json_set(summary_json,'$.max_event_rowid',0) WHERE stage='replay'",
+        )
+    ):
+        target = copy(path, folder / f"unready{i}.db")
+        with closing(connect(target)) as con:
+            assert con.execute(edit).rowcount > 0
+        assert api.call(target, "/health", code=503)["status"] == "degraded"
+        api.call(target, E, event("unready"), 409)
+        assert cli(target, "verify", fail=True)["valid"] is False
     for i, sql in enumerate(
         [
             "DELETE FROM monotonic_buckets",
@@ -1476,6 +1744,28 @@ def test_31_verify_rejects_corruption_even_with_live_events(folder, api):
             "UPDATE cache_generations SET generation=generation+9",
             "DELETE FROM replay_diffs",
             "DELETE FROM recovery_checkpoints",
+            "UPDATE replay_diffs SET run_id='missing-run'",
+            "UPDATE replay_diffs SET run_id=(SELECT run_id FROM recovery_runs WHERE stage='all')",
+            "UPDATE replay_diffs SET created_at=''",
+            "UPDATE replay_diffs SET created_at='not-a-time'",
+            "DELETE FROM cache_entries WHERE (tenant_id,account_id) IN (SELECT tenant_id,account_id FROM false_positive_appeals WHERE status='approved')",
+            "UPDATE quarantine_events SET quarantine_id=quarantine_id+100000 WHERE source_rowid IS NOT NULL",
+            "UPDATE recovery_checkpoints SET batch_size=0",
+            "UPDATE recovery_checkpoints SET updated_at='bad'",
+            "UPDATE recovery_checkpoints SET last_event_id_rowid=0",
+            "UPDATE recovery_runs SET summary_json=json_set(summary_json,'$.checkpoint_rowid',0) WHERE stage='replay'",
+            "UPDATE recovery_runs SET finished_at='' WHERE stage='replay'",
+            "UPDATE recovery_runs SET summary_json='{}' WHERE stage='replay'",
+            "UPDATE recovery_runs SET diff_count=0 WHERE stage='all'",
+            *[
+                f"UPDATE recovery_runs SET {key}={key}+1,summary_json=json_set(summary_json,'$.{key}',{key}+1) WHERE stage='replay'"
+                for key in (
+                    "processed_count",
+                    "quarantined_count",
+                    "duplicate_count",
+                    "diff_count",
+                )
+            ],
         ]
     ):
         target = copy(path, folder / f"bad{i}.db")
@@ -1485,6 +1775,47 @@ def test_31_verify_rejects_corruption_even_with_live_events(folder, api):
             v = cli(target, "verify", fail=True)
             assert v["valid"] is False and v["errors"]
             assert before == list(con.iterdump())
+    for mode in ("index", "verdict-substitution", "bucket-substitution"):
+        target = copy(path, folder / f"{mode}.db")
+        with closing(connect(target)) as con:
+            name = "monotonic_buckets" if mode.startswith("bucket") else "verdicts"
+            total = scalar(con, f"SELECT count(*) FROM {name}")
+            if mode == "index":
+                indexes = [
+                    idx[1]
+                    for idx in con.execute("pragma index_list(verdicts)")
+                    if idx[2]
+                    and not idx[4]
+                    and idx[3] == "c"
+                    and [
+                        x[2]
+                        for x in con.execute(
+                            "SELECT * FROM pragma_index_info(?)", (idx[1],)
+                        )
+                    ]
+                    == ["event_id"]
+                ]
+                assert indexes
+                for idx in indexes:
+                    con.execute('DROP INDEX "' + idx.replace('"', '""') + '"')
+            else:
+                # Keep the unique index for the verdict substitution, but make it
+                # partial so that one repeated identity can replace another.
+                con.execute(f"CREATE TABLE replacement AS SELECT * FROM {name}")
+                con.execute(f"DROP TABLE {name}")
+                con.execute(f"ALTER TABLE replacement RENAME TO {name}")
+                con.execute(f"DELETE FROM {name} WHERE rowid=1")
+                con.execute(f"INSERT INTO {name} SELECT * FROM {name} WHERE rowid=2")
+                if name == "verdicts":
+                    con.execute(
+                        "CREATE UNIQUE INDEX partial_id ON verdicts(event_id) WHERE rowid<>2"
+                    )
+            assert scalar(con, f"SELECT count(*) FROM {name}") == total
+            before = list(con.iterdump())
+            v = cli(target, "verify", fail=True)
+            assert v["valid"] is False and v["errors"]
+            assert before == list(con.iterdump())
+    replay_boundaries(folder, base)
 
 
 def test_32_recovery_epoch_occurrences_and_contention(fresh, api):
@@ -1522,6 +1853,10 @@ def test_32_recovery_epoch_occurrences_and_contention(fresh, api):
         )
         assert scalar(con, "SELECT count(*) FROM verdicts") == 2
         con.execute("DROP TRIGGER batch_fault")
+        # A restored value is still a source write. Branch from the clean prefix
+        # for the contention test rather than weakening the monotonic guard.
+        prefix = sqlite3.connect(":memory:")
+        con.backup(prefix)
         con.execute("UPDATE risk_events SET amount_cents=20 WHERE id=5")
         cli(fresh, "replay", "--resume", fail=True)
         assert (
@@ -1532,6 +1867,16 @@ def test_32_recovery_epoch_occurrences_and_contention(fresh, api):
             == 4
         )
         con.execute("UPDATE risk_events SET amount_cents=60000 WHERE id=5")
+        cli(fresh, "replay", "--resume", fail=True)
+        assert (
+            scalar(
+                con,
+                "SELECT last_event_id_rowid FROM recovery_checkpoints WHERE checkpoint_key='replay_cursor'",
+            )
+            == 4
+        )
+        prefix.backup(con)
+        prefix.close()
         races = api.batch(
             fresh, [("POST", P, {"json": {"batch_size": 100, "max_batches": 1}})] * 2
         )

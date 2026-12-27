@@ -25,6 +25,31 @@ _PATTERN = re.compile(
 _CSV_DANGER_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
+def _reject_constant(value):
+    raise ValueError("Non-finite JSON constant")
+
+
+def decode_json(text):
+    value = json.loads(text, parse_constant=_reject_constant)
+    # Also reject overflow (1e999) and escaped unpaired surrogates.
+    json.dumps(value, allow_nan=False, ensure_ascii=False).encode()
+    return value
+
+
+def key_mask(key):
+    key = key.strip()
+    if key.startswith(("{", "[", '"')):
+        return None
+    if key.lower() in _KEYS:
+        return _KEYS[key.lower()]
+    # Split camelCase and acronym boundaries before folding case.
+    name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", key)
+    tokens = re.findall(r"[a-z0-9]+", name.lower())
+    if not tokens:
+        return None
+    return _KEYS.get("_".join(tokens[-2:])) or _KEYS.get(tokens[-1])
+
+
 def redact_text(text):
     return _PATTERN.sub(lambda m: f"[REDACTED_{m.lastgroup}]", text)
 
@@ -35,16 +60,19 @@ def redact_value(value, depth=0):
     if isinstance(value, dict):
         result = {}
         for key, item in value.items():
-            name = str(key).strip().lower()
-            mask = _KEYS.get(name) or next(
-                (
-                    v
-                    for k, v in _KEYS.items()
-                    if k in name and k not in ("mobile", "token")
-                ),
-                None,
-            )
-            result[redact_text(str(key))] = mask or redact_value(item, depth + 1)
+            safe_key = redact_value(str(key), depth + 1)
+            if key == "payload_json":
+                try:
+                    payload = decode_json(item) if isinstance(item, str) else None
+                    if not isinstance(payload, dict):
+                        raise ValueError("Expected JSON object")
+                    result[safe_key] = json.dumps(
+                        redact_value(payload, depth + 1), separators=(",", ":")
+                    )
+                except (ValueError, RecursionError):
+                    result[safe_key] = "[REDACTED]"
+            else:
+                result[safe_key] = key_mask(str(key)) or redact_value(item, depth + 1)
         return result
     if isinstance(value, (list, tuple)):
         return [redact_value(v, depth + 1) for v in value]
@@ -53,7 +81,7 @@ def redact_value(value, depth=0):
         if s.startswith(("{", "[", '"')) and not s.startswith("[REDACTED"):
             try:
                 return json.dumps(
-                    redact_value(json.loads(s), depth + 1),
+                    redact_value(decode_json(s), depth + 1),
                     ensure_ascii=True,
                     separators=(",", ":"),
                 )

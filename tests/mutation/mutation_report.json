@@ -1,6 +1,6 @@
 {
-  "started_at_utc": "2026-12-27T03:14:56.089170+00:00",
-  "finished_at_utc": "2026-12-27T03:15:34.321506+00:00",
+  "started_at_utc": "2026-12-27T04:24:58.618891+00:00",
+  "finished_at_utc": "2026-12-27T04:25:40.101397+00:00",
   "baseline_passed": 32,
   "total_mutants": 24,
   "killed": 24,
@@ -23,7 +23,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 733,
+          "line": 840,
           "detail": "assert [(4, 1770000011)] == [(4, 1770000016)]\n  \n  At index 0 diff: (4, 1770000011) != (4, 1770000016)\n  Use -v to get more diff"
         }
       ]
@@ -43,7 +43,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 730,
+          "line": 837,
           "detail": "assert (1, 80000) == (2, 160000)\n  \n  At index 0 diff: 1 != 2\n  Use -v to get more diff"
         }
       ]
@@ -63,8 +63,8 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 176,
-          "detail": "('/api/v1/evaluate', 200, '{\"event_id\":\"live\",\"tenant_id\":\"east\",\"account_id\":\"free\",\"bundle_id\":\"RB-035\",\"decision\":\"...nt\":1,\"window_amount_cents\":100.5,\"decided_at\":\"2026-12-27T03:15:11Z\",\"cache_generation\":1,\"idempotent_replay\":false}')\nassert 200 == 422"
+          "line": 220,
+          "detail": "('/api/v1/evaluate', 200, '{\"event_id\":\"live\",\"tenant_id\":\"east\",\"account_id\":\"free\",\"bundle_id\":\"RB-035\",\"decision\":\"...nt\":1,\"window_amount_cents\":100.5,\"decided_at\":\"2026-12-27T04:25:16Z\",\"cache_generation\":1,\"idempotent_replay\":false}')\nassert 200 == 422"
         }
       ]
     },
@@ -83,7 +83,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 775,
+          "line": 882,
           "detail": "assert 'VELOCITY_AMOUNT' == 'BLOCKED_COUNTRY'\n  \n  - BLOCKED_COUNTRY\n  + VELOCITY_AMOUNT"
         }
       ]
@@ -103,7 +103,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 176,
+          "line": 220,
           "detail": "('/api/v2/rules/activate', 200, '{\"activated_bundle_id\":\"RB-036\",\"previous_bundle_id\":\"RB-035\",\"version\":36,\"cache_generation\":2,\"active_bundles_count\":1}')\nassert 200 == 422"
         }
       ]
@@ -123,7 +123,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 905,
+          "line": 1016,
           "detail": "assert [('RB-035', '...6', 'active')] == [('RB-036', 'active')]\n  \n  At index 0 diff: ('RB-035', 'active') != ('RB-036', 'active')\n  Left contains one more item: ('RB-036', 'active')\n  Use -v to get more diff"
         }
       ]
@@ -143,7 +143,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 989,
+          "line": 1100,
           "detail": "assert (0, 'ALLOW') == (1, 'ALLOW')\n  \n  At index 0 diff: 0 != 1\n  Use -v to get more diff"
         }
       ]
@@ -163,8 +163,8 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 958,
-          "detail": "assert 'BLOCK' == 'ALLOW'\n  \n  - ALLOW\n  + BLOCK"
+          "line": 220,
+          "detail": "('/api/v1/evaluate', 409, '{\"detail\":\"RECOVERY_REQUIRED\"}')\nassert 409 == 200"
         }
       ]
     },
@@ -183,7 +183,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 709,
+          "line": 816,
           "detail": "assert 'CLEAN' == 'VELOCITY_AMOUNT'\n  \n  - VELOCITY_AMOUNT\n  + CLEAN"
         }
       ]
@@ -203,7 +203,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 711,
+          "line": 818,
           "detail": "assert 'CLEAN' == 'VELOCITY_COUNT'\n  \n  - VELOCITY_COUNT\n  + CLEAN"
         }
       ]
@@ -223,7 +223,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 457,
+          "line": 542,
           "detail": "monotonic_buckets\nassert [('tenant_alp...6709150), ...] == [('tenant_alp...6709150), ...]\n  \n  At index 0 diff: ('tenant_alpha', 'ACC-0001', 1766708200, 2, 23526, 1766708200) != ('tenant_alpha', 'ACC-0001', 1766708200, 1, 23526, 1766708200)\n  Use -v to get more diff"
         }
       ]
@@ -243,7 +243,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 805,
+          "line": 916,
           "detail": "assert {'cache_gener..._cleared': 18} == {'chosen_bund...eneration': 1}\n  \n  Omitting 3 identical items, use -vv to show\n  Differing items:\n  {'chosen_bundle_id': 'RB-034'} != {'chosen_bundle_id': 'RB-035'}\n  Use -v to get more diff"
         }
       ]
@@ -263,7 +263,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 811,
+          "line": 922,
           "detail": "assert 0 == 18\n"
         }
       ]
@@ -283,7 +283,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 1095,
+          "line": 1206,
           "detail": "assert ('paused', 250, 0, 250) == ('paused', 750, 250, 0)\n  \n  At index 1 diff: 250 != 750\n  Use -v to get more diff"
         }
       ]
@@ -303,7 +303,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 1241,
+          "line": 1352,
           "detail": "assert [] == [(2776, 'EVT-...a6b4bd'), ...]\n  \n  Right contains 25 more items, first extra item: (2776, 'EVT-BAD-001', 'tenant_alpha', 'INVALID_JSON', '3d2318f6e39bd685a9903ca2b990611d97abb7831aad714f63b38cc4be0b0dc4')\n  Use -v to get more diff"
         }
       ]
@@ -323,7 +323,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 1037,
+          "line": 1148,
           "detail": "assert {'Phone': '[R..._TOKEN]', ...} == {'secret': '[...TOKEN]'], ...}\n  \n  Omitting 4 identical items, use -vv to show\n  Differing items:\n  {'ok': ['keep', '[REDACTED_PHONE]', '[REDACTED_CARD]X [REDACTED_CARD]x [REDACTED_CARD] [REDACTED_CARD] [REDACTED_PHONE] [REDACTED_EMAIL] [REDACTED_TOKEN] [RED"
         }
       ]
@@ -343,7 +343,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 1299,
+          "line": 1441,
           "detail": "assert {'Phone': '[R..._TOKEN]', ...} == {'secret': '[...TOKEN]'], ...}\n  \n  Omitting 4 identical items, use -vv to show\n  Differing items:\n  {'ok': ['keep', 13912345678, '[REDACTED_ID] [REDACTED_ID] [REDACTED_ID] [REDACTED_CARD] 13912345678 [REDACTED_EMAIL] [REDACTED_TOKEN] [REDACTED_TOKEN]']} != {"
         }
       ]
@@ -363,7 +363,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 1344,
+          "line": 1505,
           "detail": "assert [{'event_id':...W', ...}, ...] == [{'event_id':...W', ...}, ...]\n  \n  At index 848 diff: {'event_id': '=text,\"quoted\"\\nmore0', 'tenant_id': '=text,\"quoted\"\\nmore0', 'account_id': '=text,\"quoted\"\\nmore0', 'legacy_decision': '=text,\"quoted\"\\nmore0', 'legacy_reason_code': '=text,\"quoted\"\\nmore0 "
         }
       ]
@@ -383,8 +383,8 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 176,
-          "detail": "('/api/v1/evaluate', 200, '{\"event_id\":\"other\",\"tenant_id\":\"east\",\"account_id\":\"free\",\"bundle_id\":\"RB-036\",\"decision\":..._count\":2,\"window_amount_cents\":2,\"decided_at\":\"2026-12-27T03:15:28Z\",\"cache_generation\":2,\"idempotent_replay\":false}')\nassert 200 == 409"
+          "line": 220,
+          "detail": "('/api/v1/evaluate', 200, '{\"event_id\":\"other\",\"tenant_id\":\"east\",\"account_id\":\"free\",\"bundle_id\":\"RB-036\",\"decision\":..._count\":2,\"window_amount_cents\":2,\"decided_at\":\"2026-12-27T04:25:34Z\",\"cache_generation\":2,\"idempotent_replay\":false}')\nassert 200 == 409"
         }
       ]
     },
@@ -403,7 +403,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 176,
+          "line": 220,
           "detail": "('/api/v2/appeals/APL-001/resolve', 200, '{\"appeal\":{\"appeal_id\":\"APL-001\",\"tenant_id\":\"tenant_alpha\",\"account_id\":\"AC...\":\"{\\\\\"id_card\\\\\":\\\\\"[REDACTED_ID]\\\\\",\\\\\"phone\\\\\":\\\\\"[REDACTED_PHONE]\\\\\",\\\\\"card_no\\\\\":\\\\\"[REDACTED_CARD]\\\\\",\\\\\"email')\nassert 200 == 409"
         }
       ]
@@ -423,8 +423,8 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 176,
-          "detail": "('/health', 200, '{\"status\":\"ok\",\"db\":\"connected\",\"active_bundle_id\":null,\"active_bundles_count\":2,\"cache_generation\":..._single_valid\":false,\"generation_valid\":true,\"recovery_completed\":true,\"stale_cache_zero\":true,\"policy_current\":false')\nassert 200 == 503"
+          "line": 220,
+          "detail": "('/health', 200, '{\"status\":\"ok\",\"db\":\"connected\",\"active_bundle_id\":null,\"active_bundles_count\":2,\"cache_generation\":..._single_valid\":false,\"generation_valid\":true,\"recovery_completed\":false,\"stale_cache_zero\":true,\"policy_current\":fals')\nassert 200 == 503"
         }
       ]
     },
@@ -443,7 +443,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 176,
+          "line": 220,
           "detail": "('/api/v1/evaluate', 500, '{\"reason_code\":\"INVALID_JSON\"}')\nassert 500 == 422"
         }
       ]
@@ -463,8 +463,8 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 137,
-          "detail": "(0, {'verify': {'active_bundles_count': 1, 'errors': ['BUCKETS'], 'monotonic_bucket_amount_cents': 0, 'monotonic_bucket_event_count': 0, ...}})\nassert (0 != 0) == True\n"
+          "line": 177,
+          "detail": "(0, {'verify': {'active_bundles_count': 1, 'errors': ['INCOMPLETE', 'SOURCE_DIGEST', 'VERDICTS', 'RESPONSE', 'BUCKETS'], 'monotonic_bucket_amount_cents': 4611686018427420382, 'monotonic_bucket_event_count': 232, ...}})\nassert (0 != 0) == True\n"
         }
       ]
     },
@@ -483,8 +483,8 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 176,
-          "detail": "('/api/v1/evaluate', 200, '{\"account_id\":\"free\",\"bundle_id\":\"RB-035\",\"cache_generation\":1,\"decided_at\":\"2026-12-27T03:...d\":\"live\",\"idempotent_replay\":true,\"reason_code\":\"CLEAN\",\"tenant_id\":\"east\",\"window_amount_cents\":1,\"window_count\":1}')\nassert 200 == 409"
+          "line": 220,
+          "detail": "('/api/v1/evaluate', 200, '{\"account_id\":\"free\",\"bundle_id\":\"RB-035\",\"cache_generation\":1,\"decided_at\":\"2026-12-27T04:...d\":\"live\",\"idempotent_replay\":true,\"reason_code\":\"CLEAN\",\"tenant_id\":\"east\",\"window_amount_cents\":1,\"window_count\":1}')\nassert 200 == 409"
         }
       ]
     }

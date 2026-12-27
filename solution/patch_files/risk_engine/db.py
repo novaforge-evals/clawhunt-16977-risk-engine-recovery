@@ -50,12 +50,11 @@ def exists(conn, table):
 
 def ensure_target_schema(conn: sqlite3.Connection) -> None:
     """Create all missing target tables and indexes idempotently without losing legacy rows."""
-    if (
-        exists(conn, "_epoch")
-        and conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-    ):
+    if conn.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+        conn.execute("PRAGMA journal_mode=WAL")
+    # Never silently rebuild a guard after unobserved source writes.
+    if exists(conn, "_epoch"):
         return
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS _policies (
@@ -177,10 +176,31 @@ def ensure_target_schema(conn: sqlite3.Connection) -> None:
             checks_json TEXT NOT NULL,
             probed_at TEXT NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS _epoch (
-            singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation INTEGER NOT NULL,
-            boundary INTEGER NOT NULL, digest TEXT NOT NULL, completed INTEGER NOT NULL DEFAULT 0
+        CREATE TABLE IF NOT EXISTS _source_quarantines (
+            source_rowid INTEGER PRIMARY KEY, quarantine_id INTEGER NOT NULL UNIQUE
         );
+        BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS _epoch_guard (
+            id INTEGER PRIMARY KEY CHECK(id=1), source_seq INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT OR IGNORE INTO _epoch_guard(id) VALUES(1);
+        CREATE TRIGGER IF NOT EXISTS _trg_re_ins AFTER INSERT ON risk_events BEGIN
+            UPDATE _epoch_guard SET source_seq=source_seq+1 WHERE id=1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS _trg_re_upd AFTER UPDATE ON risk_events BEGIN
+            UPDATE _epoch_guard SET source_seq=source_seq+1 WHERE id=1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS _trg_re_del AFTER DELETE ON risk_events BEGIN
+            UPDATE _epoch_guard SET source_seq=source_seq+1 WHERE id=1;
+        END;
+        CREATE TABLE IF NOT EXISTS _epoch (
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+            boundary INTEGER NOT NULL, digest TEXT NOT NULL, generation INTEGER NOT NULL,
+            bundle_id TEXT NOT NULL, bundle_version INTEGER NOT NULL, bundle_checksum TEXT NOT NULL,
+            appeals_digest TEXT NOT NULL, source_seq INTEGER NOT NULL,
+            completed INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0,1))
+        );
+        COMMIT;
         """
     )
 

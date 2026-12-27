@@ -19,7 +19,10 @@ from .db import (
 from .evaluator import (
     LIMIT,
     activate,
+    appeals_digest,
+    boundary,
     canonical,
+    check_epoch,
     clear_cache,
     count_stale_cache,
     current,
@@ -27,7 +30,9 @@ from .evaluator import (
     normalize,
     parse_rules,
     positive,
+    ready as ready,
     reject,
+    source_seq,
 )
 from .redaction import redact_value
 
@@ -78,34 +83,11 @@ def fingerprint(c):
     return h.hexdigest()
 
 
-def boundary(c):
-    return c.execute("SELECT coalesce(max(id),0) FROM risk_events").fetchone()[0]
-
-
 def cursor(c):
     row = c.execute(
         "SELECT last_event_id_rowid FROM recovery_checkpoints WHERE checkpoint_key='replay_cursor'"
     ).fetchone()
     return row[0] if row else 0
-
-
-def ready(c):
-    required = set(
-        "risk_events monotonic_buckets rule_bundles bundle_activations cache_generations verdicts false_positive_appeals recovery_runs recovery_checkpoints replay_diffs quarantine_events idempotency_keys audit_events health_probes cache_entries _epoch _bindings _live _live_rejections _policies _legacy_verdicts_snapshot".split()
-    )
-    if not required.issubset(
-        {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    ):
-        return False
-    epoch = c.execute("SELECT * FROM _epoch").fetchone()
-    return bool(
-        epoch
-        and epoch["completed"]
-        and epoch["boundary"] == boundary(c) == cursor(c)
-        and c.execute(
-            "SELECT 1 FROM recovery_runs WHERE stage='replay' AND status='completed'"
-        ).fetchone()
-    )
 
 
 def repair(c):
@@ -142,8 +124,19 @@ def repair(c):
             c.execute("DELETE FROM idempotency_keys")
             c.execute("CREATE UNIQUE INDEX unique_verdict ON verdicts(event_id)")
             c.execute(
-                "INSERT INTO _epoch VALUES(1,?,?,?,0)",
-                (gen, boundary(c), fingerprint(c)),
+                """INSERT INTO _epoch(singleton,boundary,digest,generation,bundle_id,
+                    bundle_version,bundle_checksum,appeals_digest,source_seq,completed)
+                VALUES(1,?,?,?,?,?,?,?,?,0)""",
+                (
+                    boundary(c),
+                    fingerprint(c),
+                    gen,
+                    target["bundle_id"],
+                    target["version"],
+                    target["checksum_sha256"],
+                    appeals_digest(c),
+                    source_seq(c),
+                ),
             )
         return {
             "chosen_bundle_id": target["bundle_id"],
@@ -209,7 +202,8 @@ def process(c, raw, bundle, rules, gen, stats):
 
 
 def new_run(c, stage, size):
-    rid = uuid.uuid4().hex
+    h = uuid.uuid4().hex
+    rid = f"run-{h[0:8]}-{h[8:16]}-{h[16:24]}-{h[24:32]}"
     c.execute(
         """INSERT INTO recovery_runs(run_id,stage,status,batch_size,processed_count,quarantined_count,
         duplicate_count,diff_count,started_at) VALUES(?,?,'running',?,0,0,0,0,?)""",
@@ -249,19 +243,15 @@ def replay(c, size, resume, limit, parent, out):
     while stats["status"] == "running":
         with transaction(c):
             ep = c.execute("SELECT * FROM _epoch").fetchone()
-            bundle, gen = current(c)
+            bundle, gen = check_epoch(c, ep)
+            rules = parse_rules(bundle)
             end = ep["boundary"]
             pos = cursor(c)
-            # Both modes continue the durable prefix; a completed epoch is a no-op.
-            if not stats["batches_run"]:
-                if fingerprint(c) != ep["digest"]:
-                    raise RuntimeError("INPUT_CHANGED")
-                rules = parse_rules(bundle)
-            if boundary(c) != end or (not ep["completed"] and gen != ep["generation"]):
-                raise RuntimeError("EPOCH_CHANGED")
+            if pos > end or (ep["completed"] and pos != end):
+                raise RuntimeError("INVALID_CURSOR")
             if pos < end and limit != 0:
                 for r in c.execute(
-                    "SELECT * FROM risk_events WHERE id>? AND id<=? ORDER BY id LIMIT ?",
+                    "SELECT * FROM risk_events WHERE id > ? AND id <= ? ORDER BY id LIMIT ?",
                     (pos, end, size),
                 ):
                     process(c, dict(r), bundle, rules, gen, stats)
@@ -280,9 +270,9 @@ def replay(c, size, resume, limit, parent, out):
                     WHERE last_event_id_rowid<excluded.last_event_id_rowid""",
                     (pos, size, utc_now()),
                 )
+            # Include changes made by triggers fired within this transaction.
+            check_epoch(c, ep)
             if pos == end:
-                if fingerprint(c) != ep["digest"]:
-                    raise RuntimeError("INPUT_CHANGED")
                 c.execute("UPDATE _epoch SET completed=1")
                 stats["status"] = "completed"
             elif stats["batches_run"] == limit:

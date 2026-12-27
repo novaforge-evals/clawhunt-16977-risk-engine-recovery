@@ -5,10 +5,13 @@ with tempfile.TemporaryDirectory() as td, closing(t.Driver()) as driver:
     def check(fn):
         # Exercise each lifecycle on a snapshot of the actual M3 output.
         path = t.copy(db, Path(td) / (fn.__name__ + ".db"))
+        fresh_path = Path(td) / (fn.__name__ + "_fresh.db")
+        t._load_seed_mod().generate_seed(fresh_path, 20261227)
         with closing(t.connect(path)) as con:
             args = dict(
                 db=path,
                 c=con,
+                fresh=fresh_path,
                 api=driver,
                 call=lambda *a, **kw: driver.call(path, *a, **kw),
             )

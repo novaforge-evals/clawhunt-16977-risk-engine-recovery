@@ -2,18 +2,120 @@
 
 import json
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from .evaluator import (
     LIMIT,
+    cache_coherent,
     canonical,
     count_stale_cache,
     current,
     digest,
     normalize,
     parse_rules,
+    positive,
+    ready,
+    timestamp,
+    valid_checkpoint,
 )
-from .recovery import fingerprint, ready
+from .recovery import fingerprint
+from .redaction import decode_json
+
+COUNTERS = ("processed_count", "quarantined_count", "duplicate_count", "diff_count")
+
+
+def unique_verdict_index(c):
+    return any(
+        [col[2] for col in c.execute("SELECT * FROM pragma_index_info(?)", (idx[1],))]
+        == ["event_id"]
+        for idx in c.execute("PRAGMA index_list('verdicts')")
+        if idx[2] == 1 and not idx[4]
+    )
+
+
+def check_runs(c, end, outcomes, check):
+    """Partition independently reconstructed source outcomes by committed cursor."""
+    check(valid_checkpoint(c, end), "CHECKPOINT")
+    runs = list(c.execute("SELECT * FROM recovery_runs ORDER BY rowid"))
+    replays = {}
+    owners = {}
+    offset = 0
+    completed = False
+    for row in runs:
+        if row["stage"] != "replay":
+            continue
+        rid, status = row["run_id"], row["status"]
+        size = row["batch_size"]
+        check(
+            bool(rid)
+            and positive(size)
+            and timestamp(row["finished_at"])
+            and status in ("completed", "paused", "failed", "abandoned"),
+            "RUN",
+        )
+        if row["summary_json"] is None:
+            # An interrupted invocation may not have committed even one batch.
+            check(
+                status in ("failed", "abandoned")
+                and all(row[k] == 0 for k in COUNTERS),
+                "RUN_EMPTY",
+            )
+            continue
+        summary = decode_json(row["summary_json"])
+        replays[rid] = summary
+        pos = summary["checkpoint_rowid"]
+        start = offset
+        counts = Counter()
+        while offset < len(outcomes) and outcomes[offset][0] <= pos:
+            _, counter, diff = outcomes[offset]
+            counts[counter] += 1
+            if diff is not None:
+                owners[diff] = rid
+                counts["diff_count"] += 1
+            offset += 1
+        check(
+            all(row[k] == counts[k] for k in COUNTERS)
+            and pos == (outcomes[offset - 1][0] if offset else 0)
+            and (status == "completed") == (pos == end)
+            and (pos == end or (offset - start) % size == 0),
+            "RUN_COUNTERS",
+        )
+        expected = dict(
+            run_id=rid,
+            status="running" if status == "abandoned" else status,
+            batches_run=(offset - start + size - 1) // size,
+            checkpoint_rowid=outcomes[offset - 1][0] if offset else 0,
+            max_event_rowid=end,
+            **{k: counts[k] for k in COUNTERS},
+        )
+        check(canonical(summary) == canonical(expected), "RUN_SUMMARY")
+        completed |= status == "completed"
+    check(completed and offset == len(outcomes), "RUN_TOTALS")
+    for row in runs:
+        if row["stage"] != "all" or row["status"] != "completed":
+            continue
+        parent = decode_json(row["summary_json"])
+        child = parent["replay"]
+        check(
+            timestamp(row["finished_at"])
+            and positive(row["batch_size"])
+            and set(parent) == {"diagnose", "repair", "replay", "verify"}
+            and parent["verify"]["valid"] is True
+            and parent["verify"]["errors"] == []
+            and child["status"] == "completed"
+            and canonical(child) == canonical(replays.get(child["run_id"]))
+            and all(row[k] == child[k] for k in COUNTERS),
+            "ALL_SUMMARY",
+        )
+    check(
+        all(
+            owners.get(eid) == rid and timestamp(created)
+            for eid, rid, created in c.execute(
+                "SELECT event_id,run_id,created_at FROM replay_diffs"
+            )
+        ),
+        "DIFF_METADATA",
+    )
 
 
 def check_state(c, report):
@@ -24,13 +126,31 @@ def check_state(c, report):
             errors.append(name)
 
     ep = c.execute("SELECT * FROM _epoch").fetchone()
-    check(ready(c) and ep["digest"] == fingerprint(c), "INCOMPLETE")
+    check(ready(c), "INCOMPLETE")
+    check(ep and ep["digest"] == fingerprint(c), "SOURCE_DIGEST")
+    check(unique_verdict_index(c), "VERDICT_INDEX")
     check(c.execute("PRAGMA journal_mode").fetchone()[0] == "wal", "WAL")
     report["active_bundles_count"] = c.execute(
         "SELECT count(*) FROM rule_bundles WHERE is_active=1"
     ).fetchone()[0]
     active, generation = current(c)
     check(active["status"] == "active", "STATUS")
+    baseline = c.execute(
+        "SELECT bundle_id,version,checksum_sha256 FROM bundle_activations ORDER BY id LIMIT 1"
+    ).fetchone()
+    frozen = c.execute(
+        "SELECT * FROM _policies WHERE generation=?", (ep["generation"],)
+    ).fetchone()
+    check(
+        baseline
+        and tuple(baseline)
+        == (ep["bundle_id"], ep["bundle_version"], ep["bundle_checksum"])
+        and frozen
+        and frozen["bundle"] == ep["bundle_id"]
+        and frozen["checksum"] == ep["bundle_checksum"]
+        and digest(frozen["approved"]) == ep["appeals_digest"],
+        "FROZEN_POLICY",
+    )
     policies = {}
     for p in c.execute("SELECT * FROM _policies ORDER BY generation"):
         rules = parse_rules(
@@ -57,7 +177,7 @@ def check_state(c, report):
         "HISTORY",
     )
     report["stale_cache_count"] = count_stale_cache(c)
-    check(not report["stale_cache_count"], "CACHE")
+    check(not report["stale_cache_count"] and cache_coherent(c, generation), "CACHE")
     legacy = {
         r[0]: tuple(r)[1:]
         for r in c.execute(
@@ -70,6 +190,7 @@ def check_state(c, report):
     bad = set()
     changes = set()
     rollback = set()
+    outcomes = []
 
     def add(e, g, source, h):
         eid = e["event_id"]
@@ -120,11 +241,16 @@ def check_state(c, report):
         e, err = normalize(raw)
         if e:
             if e["event_id"] in verdicts:
+                outcomes.append((row["id"], "duplicate_count", None))
                 continue
+            before = len(changes)
             if add(e, ep["generation"], row["id"], digest(canonical(e))):
+                diff = e["event_id"] if len(changes) != before else None
+                outcomes.append((row["id"], "processed_count", diff))
                 if row["is_rollback_case"]:
                     rollback.add((e["tenant_id"], e["account_id"]))
                 continue
+        outcomes.append((row["id"], "quarantined_count", None))
         bad.add(
             (
                 row["id"],
@@ -134,6 +260,7 @@ def check_state(c, report):
                 digest(canonical(raw)),
             )
         )
+    check_runs(c, ep["boundary"], outcomes, check)
     report["rollback_accounts_checked"] = len(rollback)
     for r in c.execute("SELECT * FROM _live ORDER BY seq"):
         check(
@@ -148,7 +275,7 @@ def check_state(c, report):
     report["verdicts_count"] = len(actual)
     check(
         len(actual) == len(verdicts)
-        and all(verdicts.get(r[0]) == tuple(r)[1:-1] for r in actual),
+        and {r[0]: tuple(r)[1:-1] for r in actual} == verdicts,
         "VERDICTS",
     )
     checks = {
@@ -179,7 +306,7 @@ def check_state(c, report):
     )
     check(
         len(obs) == len(buckets)
-        and all(buckets.get(tuple(r[:3])) == list(r[3:]) for r in obs),
+        and {tuple(r[:3]): list(r[3:]) for r in obs} == buckets,
         "BUCKETS",
     )
     live = {tuple(r) for r in c.execute("SELECT * FROM _live_rejections")}
@@ -188,9 +315,17 @@ def check_state(c, report):
             "SELECT source_rowid,event_id,tenant_id,reason_code,raw_payload_hash,quarantine_id FROM quarantine_events"
         )
     )
+    source_ids = set(
+        map(
+            tuple,
+            c.execute("SELECT source_rowid,quarantine_id FROM _source_quarantines"),
+        )
+    )
     report["quarantine_count"] = len(q)
     check(
         len(q) == len(bad) + len(live)
+        and len({r[5] for r in q if positive(r[5])}) == len(q)
+        and {(r[0], r[5]) for r in q if r[0] is not None} == source_ids
         and {tuple(r[:-1]) for r in q if r[0] is not None} == bad
         and {(r[5], *r[1:5]) for r in q if r[0] is None} == live,
         "QUARANTINE",
@@ -217,6 +352,7 @@ def verify(c):
         check_state(c, out)
     except (
         sqlite3.Error,
+        ArithmeticError,
         TypeError,
         ValueError,
         LookupError,

@@ -4,7 +4,32 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
+HARBOR_PYTHON="${HARBOR_PYTHON:-$PYTHON_BIN}"
 LOG_OUT="$ROOT_DIR/artifacts/repro_check.log"
+
+# Check both environments before replacing any recorded evidence.
+missing=0
+if ! "$PYTHON_BIN" -I -B - "$ROOT_DIR/environment/requirements.lock" 2>/dev/null <<'PY'
+from importlib.metadata import version
+from pathlib import Path
+import sys
+for line in Path(sys.argv[1]).read_text().splitlines():
+    if "==" in line:
+        package, pin = line.split()[0].split("==")
+        if version(package) != pin:
+            sys.exit(1)
+from fastapi.testclient import TestClient
+import pytest
+PY
+then
+  echo "[repro] PYTHON_BIN needs the pinned runtime: python -m pip install --require-hashes --only-binary=:all: -r environment/requirements.lock" >&2
+  missing=1
+fi
+if ! "$HARBOR_PYTHON" -I -B -c 'from importlib.metadata import version; from harbor.models.task.task import Task; import sys; sys.exit(version("harbor") != "0.31.0")' 2>/dev/null; then
+  echo "[repro] Set HARBOR_PYTHON to a separate interpreter with harbor==0.31.0 installed." >&2
+  missing=1
+fi
+if ((missing)); then exit 1; fi
 
 mkdir -p "$(dirname "$LOG_OUT")"
 TMP_DIR="$(mktemp -d)"
@@ -58,7 +83,7 @@ assert not pyc_files, f"Stray .pyc files found: {pyc_files}"
 print("[repro] Static inventory and legacy workspace sync passed.")
 PY
   "$PYTHON_BIN" -I -B "$ROOT_DIR/scripts/scan_provenance.py" --out "$ROOT_DIR/artifacts/static_inventory.json"
-  "${HARBOR_PYTHON:-$PYTHON_BIN}" -I -B - "$ROOT_DIR" <<'PYH'
+  "$HARBOR_PYTHON" -I -B - "$ROOT_DIR" <<'PYH'
 from pathlib import Path
 from importlib.metadata import version
 import sys

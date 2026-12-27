@@ -23,10 +23,11 @@ from ..evaluator import (
     label,
     normalize,
     parse_rules,
+    ready,
     reject,
 )
-from ..recovery import diagnose, options, ready, run
-from ..redaction import redact_value, sanitize_csv_cell
+from ..recovery import diagnose, options, run
+from ..redaction import decode_json, redact_value, sanitize_csv_cell
 
 app = FastAPI()
 
@@ -37,9 +38,7 @@ async def content(request: Request):
 
 def decode(raw):
     try:
-        obj = json.loads(raw.decode())
-        canonical(obj).encode()
-        return obj
+        return decode_json(raw.decode())
     except (ValueError, RecursionError):
         return raw
 
@@ -70,9 +69,9 @@ def database(read=False, timeout=2):
 
 
 @contextmanager
-def online():
+def online(event=None):
     with database() as c, transaction(c):
-        if not ready(c):
+        if not ready(c, refresh=event):
             raise HTTPException(409, "RECOVERY_REQUIRED")
         yield c, *current(c)
 
@@ -152,7 +151,7 @@ def invalid(c, body, reason):
 def evaluate_request(request: Request, raw: bytes = Depends(content)):
     body = decode(raw)
     event, reason = normalize(body)
-    with online() as (c, bundle, gen):
+    with online(event) as (c, bundle, gen):
         if reason:
             return invalid(c, body, reason)
         key = request.headers.get("Idempotency-Key", "").strip()

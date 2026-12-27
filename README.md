@@ -15,24 +15,44 @@ Original Harbor v1 (`schema_version = "1.4"`) benchmark task authored by `NovaFo
 2. **F2 — Split-Brain Rule Hot-Update**: Fixed via checksum + schema validated atomic activation (`bundle_activations`) and reversible rollback.
 3. **F3 — Stale Blacklist Cache**: Fixed via global `cache_generations`, authoritative approved-appeal precedence, and strict appeal lifecycle (`409` on terminal state).
 4. **F4 — Non-Idempotent Replay & Missing Dedup**: Fixed via independent `event_id` + `Idempotency-Key` conflict protection (`200`/`409`) and epoch-bound resumable checkpoint CLI (`recovery_checkpoints`, `replay_diffs`).
-5. **F5 — Malformed Payload Crash, Fake `/health`, & PII Leaks**: Fixed via occurrence-level `quarantine_events` (`422`), honest read-only `/health` (`503` on degraded) + `/live`, structural recursive PII redaction, and CSV formula-injection neutralization (all 6 prefixes).
+5. **F5 — Malformed Payload Crash, Fake `/health`, & PII Leaks**: Fixed via occurrence-level `quarantine_events` (`422`), a `/health` readiness probe that persists `health_probes` rows when initialized and writable (including degraded `503` responses), separate `/live` liveness, structural recursive PII redaction, and CSV formula-injection neutralization (all 6 prefixes).
 
 ## Verified Quality Summary
 | Gate | Verified Result | Artifact |
 |---|---|---|
-| **Harbor `0.31.0` `nop`** | **`reward = 0.0`**, `0` errored trials (`32 errors in 1.22s`), `uid=999, reward_writable=false, wal=true` | `artifacts/harbor_031_validation.json` |
-| **Harbor `0.31.0` `oracle`** | **`reward = 1.0`**, `0` errored trials (**`32 passed in 13.93s`**) | `artifacts/harbor_031_validation.json` |
+| **Harbor `0.31.0` `nop`** | **`reward = 0.0`**, `0` errored trials (`32 errors in 0.83s`), `uid=999, reward_writable=false, wal=true` | `artifacts/harbor_031_validation.json` |
+| **Harbor `0.31.0` `oracle`** | **`reward = 1.0`**, `0` errored trials (**`32 passed in 23.67s`**) | `artifacts/harbor_031_validation.json` |
 | **Standalone Docker Baseline** | **`reward = 0.0`**, `0/32` passed | `artifacts/baseline_report.json` |
 | **Standalone Docker Oracle** | **`reward = 1.0`**, **`32/32` passed**, `0` failed, `0` errors | `artifacts/solution_report.json` |
 | **Semantic Mutation Suite** | **`24 / 24` genuinely killed (`100.0%`)**, `0` survived, `0` invalid | `tests/mutation/mutation_report.json` |
 | **Anti-Cheat & Integrity Audit** | **`7 / 7` verified** (positive control oracle + `AC01–AC06` incl. clean Docker image `uid=999, pyc=0, history_clean=true`) | `audit/anti_cheat_results.json` |
 | **Milestones & DAG** | **`5 / 5 PASSED`**, 9-node 10-edge acyclic DAG (`valid=true`) | `artifacts/milestone_validation.json` |
-| **Isolated Blind Trials** | Round 1: `26/30` (caught 4 hidden keys/prefix); Round 2: **`28/32`** (single flat-vs-nested `all` prose contradiction fixed in `instruction.md`) | `audit/dry_run_log.md` |
+| **Isolated Blind Trials** | Round 1: `26/30` (4 failed tests from 3 undocumented assumptions); Round 2: **`28/32`** (single flat-vs-nested `all` prose contradiction fixed in `instruction.md`) | `audit/dry_run_log.md` |
 | **Reproducibility & Provenance** | `check_repro.sh` PASS; `scan_provenance.py` `75` files, **`issue_hits=0, passed=true`**, `23` pinned packages | `artifacts/repro_check.log`, `artifacts/provenance_scan.json` |
 
 ## Reproduction Commands
+
+Run from the repository root with Python 3.13 and Docker. Keep host virtual environments outside the checkout: the provenance scan inventories the entire tree, including bytecode. Install the locked runtime and Harbor separately so that Harbor's dependencies cannot change the runtime pins.
+
 ```bash
+host="$(mktemp -d)"
+mkdir "$host/environment"
+cp environment/requirements.lock "$host/environment/"
+(
+  cd "$host" || exit 1
+  python3 -m venv .venv && .venv/bin/pip install --require-hashes --only-binary=:all: -r environment/requirements.lock
+) || exit 1
+python3 -m venv "$host/harbor"
+"$host/harbor/bin/pip" install harbor==0.31.0
+export PYTHON_BIN="$host/.venv/bin/python"
+export HARBOR_PYTHON="$host/harbor/bin/python"
+export PATH="$host/.venv/bin:$host/harbor/bin:$PATH"
 bash scripts/check_repro.sh
+```
+
+For existing environments, set `PYTHON_BIN` to the absolute path of the locked interpreter (default: `python3`) and `HARBOR_PYTHON` to the Harbor interpreter (default: `PYTHON_BIN`). The check validates the seed, inventory, task model and legacy startup. It does not run Docker or Harbor trials.
+
+```bash
 docker build --no-cache -t risk-engine-fix-env:latest environment
 harbor run -p . -a nop
 harbor run -p . -a oracle

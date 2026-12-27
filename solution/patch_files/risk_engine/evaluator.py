@@ -3,9 +3,11 @@
 import hashlib
 import json
 import re
+import sqlite3
+from datetime import datetime
 
 from .db import bump_generation, get_current_generation, utc_now
-from .redaction import redact_value
+from .redaction import decode_json, redact_value
 
 LIMIT = 2**63 - 1
 FIELDS = ["event_id", "tenant_id", "account_id", "event_ts", "amount_cents", "country"]
@@ -43,7 +45,7 @@ def parse_rules(row):
     if digest(raw) != row["checksum_sha256"]:
         return None
     try:
-        r = json.loads(raw)
+        r = decode_json(raw)
     except (ValueError, RecursionError):
         return None
     if not isinstance(r, dict) or set(r) != RULE_KEYS:
@@ -84,7 +86,7 @@ def normalize(raw):
         if "payload_json" in raw:
             if not isinstance(raw["payload_json"], str):
                 return None, "INVALID_JSON"
-            payload = json.loads(raw["payload_json"])
+            payload = decode_json(raw["payload_json"])
             if "payload" in raw and canonical(payload) != canonical(raw["payload"]):
                 return None, "INVALID_JSON"
         else:
@@ -110,12 +112,6 @@ def quarantine(raw):
     eid = obj.get("event_id") if isinstance(obj.get("event_id"), str) else h
     tenant = obj.get("tenant_id") if isinstance(obj.get("tenant_id"), str) else None
     safe = redact_value(raw)
-    if isinstance(safe, dict) and "payload_json" in safe:
-        try:
-            if not isinstance(json.loads(obj["payload_json"]), dict):
-                safe["payload_json"] = "[REDACTED]"
-        except (TypeError, ValueError, RecursionError):
-            safe["payload_json"] = "[REDACTED]"
     return (
         eid,
         tenant,
@@ -135,6 +131,10 @@ def reject(c, raw, reason, source=None):
         c.execute(
             "INSERT INTO _live_rejections VALUES(?,?,?,?,?)",
             (row.lastrowid, eid, tenant, reason, h),
+        )
+    else:
+        c.execute(
+            "INSERT INTO _source_quarantines VALUES(?,?)", (source, row.lastrowid)
         )
 
 
@@ -164,11 +164,17 @@ def count_stale_cache(c):
 
 
 def clear_cache(c, generation):
+    # Materialize missing exemptions too, so deletion is distinguishable from a miss.
     return c.execute(
-        """UPDATE cache_entries SET decision='ALLOW',reason_code='APPEAL_APPROVED',
-        generation=?,updated_at=? WHERE """
-        + STALE,
-        (generation, utc_now(), generation),
+        """INSERT INTO cache_entries(tenant_id,account_id,decision,reason_code,
+            generation,expires_at,updated_at)
+        SELECT DISTINCT tenant_id,account_id,'ALLOW','APPEAL_APPROVED',?,0,?
+        FROM false_positive_appeals WHERE status='approved'
+        ON CONFLICT(tenant_id,account_id) DO UPDATE SET
+            decision=excluded.decision, reason_code=excluded.reason_code,
+            generation=excluded.generation, updated_at=excluded.updated_at
+        WHERE decision<>'ALLOW' OR generation<>excluded.generation""",
+        (generation, utc_now()),
     ).rowcount
 
 
@@ -255,6 +261,143 @@ def current(c):
     ):
         raise RuntimeError("POLICY_MISMATCH")
     return rows[0], gen
+
+
+def appeals_digest(c):
+    return digest(approvals(c))
+
+
+def boundary(c):
+    return c.execute("SELECT coalesce(max(id),0) FROM risk_events").fetchone()[0]
+
+
+def source_seq(c):
+    triggers = c.execute(
+        """SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name='risk_events'
+        AND name IN ('_trg_re_ins','_trg_re_upd','_trg_re_del')"""
+    ).fetchone()[0]
+    guard = c.execute("SELECT source_seq FROM _epoch_guard WHERE id=1").fetchone()
+    if triggers != 3 or not guard or type(guard[0]) is not int:
+        raise RuntimeError("SOURCE_GUARD_INVALID")
+    return guard[0]
+
+
+def check_epoch(c, ep, *, online=False):
+    if not ep or source_seq(c) != ep["source_seq"] or boundary(c) != ep["boundary"]:
+        raise RuntimeError("INPUT_CHANGED")
+    bundle, gen = current(c)
+    identity = (bundle["bundle_id"], bundle["version"], bundle["checksum_sha256"])
+    activation = c.execute(
+        "SELECT bundle_id,version,checksum_sha256 FROM bundle_activations ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if not activation or tuple(activation) != identity or bundle["status"] != "active":
+        raise RuntimeError("INVALID_ACTIVATION")
+    # Only online operations may use a newer, legitimately advanced policy.
+    if not (online and gen > ep["generation"]) and (
+        gen != ep["generation"]
+        or identity != (ep["bundle_id"], ep["bundle_version"], ep["bundle_checksum"])
+        or appeals_digest(c) != ep["appeals_digest"]
+    ):
+        raise RuntimeError("EPOCH_CHANGED")
+    return bundle, gen
+
+
+def timestamp(value):
+    if not isinstance(value, str) or len(value) <= 10:
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def valid_checkpoint(c, end):
+    row = c.execute(
+        "SELECT * FROM recovery_checkpoints WHERE checkpoint_key='replay_cursor'"
+    ).fetchone()
+    return bool(
+        row
+        and row["last_event_id_rowid"] == end
+        and positive(row["batch_size"])
+        and timestamp(row["updated_at"])
+    )
+
+
+def cache_coherent(c, gen, refresh=None):
+    # A new evaluation refreshes its own existing stale entry on a cache miss.
+    # Missing exemptions and stale entries for other accounts still fail closed.
+    tenant, account = (
+        (refresh["tenant_id"], refresh["account_id"]) if refresh else (None, None)
+    )
+    return not c.execute(
+        """SELECT 1 FROM false_positive_appeals a
+        LEFT JOIN cache_entries e USING(tenant_id,account_id)
+        WHERE a.status='approved' AND (e.decision IS NOT 'ALLOW' OR e.generation IS NOT ?)
+        AND (e.tenant_id IS NULL OR e.tenant_id IS NOT ? OR e.account_id IS NOT ?)
+        LIMIT 1""",
+        (gen, tenant, account),
+    ).fetchone()
+
+
+REQUIRED_TABLES = frozenset(
+    """
+    risk_events monotonic_buckets rule_bundles bundle_activations cache_generations
+    verdicts false_positive_appeals recovery_runs recovery_checkpoints replay_diffs
+    quarantine_events idempotency_keys audit_events health_probes cache_entries
+    _epoch _epoch_guard _source_quarantines _bindings _live _live_rejections
+    _policies _legacy_verdicts_snapshot
+""".split()
+)
+
+
+def ready(c, *, refresh=None):
+    if not REQUIRED_TABLES.issubset(
+        {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    ):
+        return False
+    try:
+        ep = c.execute("SELECT * FROM _epoch").fetchone()
+        if not ep or ep["completed"] != 1 or not valid_checkpoint(c, ep["boundary"]):
+            return False
+        _, gen = check_epoch(c, ep, online=True)
+        if not cache_coherent(c, gen, refresh):
+            return False
+        completed = False
+        for row in c.execute(
+            "SELECT * FROM recovery_runs WHERE stage='replay' AND status='completed'"
+        ):
+            summary = decode_json(row["summary_json"])
+            if not (
+                timestamp(row["finished_at"])
+                and positive(row["batch_size"])
+                and summary["run_id"] == row["run_id"]
+                and summary["status"] == "completed"
+                and summary["checkpoint_rowid"]
+                == summary["max_event_rowid"]
+                == ep["boundary"]
+                and all(
+                    summary[k] == row[k]
+                    for k in (
+                        "processed_count",
+                        "quarantined_count",
+                        "duplicate_count",
+                        "diff_count",
+                    )
+                )
+            ):
+                return False
+            completed = True
+        return completed
+    except (
+        sqlite3.Error,
+        RuntimeError,
+        LookupError,
+        TypeError,
+        ValueError,
+        RecursionError,
+    ):
+        return False
 
 
 def blacklist(c, tenant, account, rules, gen, ts):
