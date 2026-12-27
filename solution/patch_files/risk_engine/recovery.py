@@ -236,6 +236,16 @@ def save(c, rid, status, stats, summary):
     )
 
 
+def check_commit(c, ep, pos, changes=None):
+    """Check the expected epoch and cursor after all writes, including triggers."""
+    check_epoch(c, ep, online=bool(ep and ep["completed"] == 1))
+    stored = c.execute("SELECT * FROM _epoch").fetchone()
+    if not stored or dict(stored) != dict(ep, **(changes or {})):
+        raise RuntimeError("EPOCH_CHANGED")
+    if cursor(c) != pos:
+        raise RuntimeError("INVALID_CURSOR")
+
+
 def replay(c, size, resume, limit, parent, out):
     rid = new_run(c, "replay", size)
     stats = {
@@ -269,7 +279,13 @@ def replay(c, size, resume, limit, parent, out):
                 ):
                     process(c, dict(r), bundle, rules, gen, stats)
                     pos = r["id"]
+                if pos <= ep["committed_cursor"]:
+                    raise RuntimeError("INVALID_BOUNDARY")
                 stats["batches_run"] += 1
+            if pos == end and c.execute(
+                "SELECT 1 FROM risk_events WHERE id > ? LIMIT 1", (end,)
+            ).fetchone():
+                raise RuntimeError("INVALID_BOUNDARY")
             if (
                 pos != ep["committed_cursor"]
                 or not c.execute(
@@ -283,13 +299,23 @@ def replay(c, size, resume, limit, parent, out):
                     WHERE last_event_id_rowid<excluded.last_event_id_rowid""",
                     (pos, size, utc_now()),
                 )
+            changes = {}
             if pos != ep["committed_cursor"]:
+                changes.update(
+                    committed_cursor=pos,
+                    committed_batch_size=size,
+                    committed_run=rid,
+                    committed_counts=committed_counts(stats),
+                    completed=int(pos == end),
+                )
                 c.execute(
-                    """UPDATE _epoch SET committed_cursor=?, committed_batch_size=?,
-                       committed_run=?, committed_counts=?, completed=?""",
-                    (pos, size, rid, committed_counts(stats), int(pos == end)),
+                    """UPDATE _epoch SET committed_cursor=:committed_cursor,
+                       committed_batch_size=:committed_batch_size, committed_run=:committed_run,
+                       committed_counts=:committed_counts, completed=:completed""",
+                    changes,
                 )
             elif not completed_epoch and pos == end:  # Empty input.
+                changes["completed"] = 1
                 c.execute("UPDATE _epoch SET completed=1")
             if pos == end:
                 stats["status"] = "completed"
@@ -299,8 +325,7 @@ def replay(c, size, resume, limit, parent, out):
             save(c, rid, stats["status"], stats, stats)
             if parent:
                 save(c, parent, "running", stats, {**out, "replay": stats})
-            # Include trigger side effects from every write, even the summaries.
-            check_epoch(c, ep, online=completed_epoch)
+            check_commit(c, ep, pos, changes)
     return stats
 
 
@@ -358,6 +383,9 @@ def run(c, stage, size=200, resume=False, limit=None):
         stats = out["replay"] = replay(c, size, resume, limit, parent, out)
         if parent:
             with transaction(c):
+                ep = c.execute("SELECT * FROM _epoch").fetchone()
+                if not ep or ep["committed_cursor"] != stats["checkpoint_rowid"]:
+                    raise RuntimeError("INVALID_CURSOR")
                 out["verify"] = verify(c)
                 status = (
                     "paused"
@@ -367,6 +395,8 @@ def run(c, stage, size=200, resume=False, limit=None):
                     else "failed"
                 )
                 save(c, parent, status, stats, out)
+                pos = ep["boundary"] if status == "completed" else ep["committed_cursor"]
+                check_commit(c, ep, pos)
     return out
 
 

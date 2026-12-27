@@ -62,10 +62,8 @@ def ensure_target_schema(conn: sqlite3.Connection) -> None:
             generation INTEGER PRIMARY KEY, bundle TEXT NOT NULL, checksum TEXT NOT NULL,
             rules TEXT NOT NULL, appeals_seq INTEGER NOT NULL DEFAULT 0, approved TEXT NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS _exemptions (
-            tenant_id TEXT NOT NULL, account_id TEXT NOT NULL,
-            PRIMARY KEY (tenant_id, account_id)
-        );
+        CREATE INDEX IF NOT EXISTS idx_fpa_approved_tenant_acct
+            ON false_positive_appeals(tenant_id, account_id) WHERE status='approved';
         CREATE TABLE IF NOT EXISTS _bindings (
             event_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL,
             response TEXT NOT NULL, source_id INTEGER UNIQUE
@@ -199,13 +197,18 @@ def ensure_target_schema(conn: sqlite3.Connection) -> None:
         CREATE TRIGGER IF NOT EXISTS _trg_re_del AFTER DELETE ON risk_events BEGIN
             UPDATE _epoch_guard SET source_seq=source_seq+1 WHERE id=1;
         END;
-        CREATE TRIGGER IF NOT EXISTS _trg_fpa_ins AFTER INSERT ON false_positive_appeals BEGIN
+        CREATE TRIGGER IF NOT EXISTS _trg_fpa_ins AFTER INSERT ON false_positive_appeals
+        WHEN NEW.status='approved' BEGIN
             UPDATE _epoch_guard SET appeals_seq=appeals_seq+1 WHERE id=1;
         END;
-        CREATE TRIGGER IF NOT EXISTS _trg_fpa_upd AFTER UPDATE ON false_positive_appeals BEGIN
+        CREATE TRIGGER IF NOT EXISTS _trg_fpa_upd AFTER UPDATE ON false_positive_appeals
+        WHEN (OLD.status='approved' OR NEW.status='approved')
+         AND (OLD.status IS NOT NEW.status OR OLD.tenant_id IS NOT NEW.tenant_id
+              OR OLD.account_id IS NOT NEW.account_id) BEGIN
             UPDATE _epoch_guard SET appeals_seq=appeals_seq+1 WHERE id=1;
         END;
-        CREATE TRIGGER IF NOT EXISTS _trg_fpa_del AFTER DELETE ON false_positive_appeals BEGIN
+        CREATE TRIGGER IF NOT EXISTS _trg_fpa_del AFTER DELETE ON false_positive_appeals
+        WHEN OLD.status='approved' BEGIN
             UPDATE _epoch_guard SET appeals_seq=appeals_seq+1 WHERE id=1;
         END;
         CREATE TABLE IF NOT EXISTS _epoch (

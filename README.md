@@ -20,8 +20,8 @@ Original Harbor v1 (`schema_version = "1.4"`) benchmark task authored by `NovaFo
 ## Verified Quality Summary
 | Gate | Verified Result | Artifact |
 |---|---|---|
-| **Harbor `0.31.0` `nop`** | **`reward = 0.0`**, `0` errored trials (`32 errors in 0.61s`), `uid=999, reward_writable=false, wal=true` | `artifacts/harbor_031_validation.json` |
-| **Harbor `0.31.0` `oracle`** | **`reward = 1.0`**, `0` errored trials (**`32 passed in 21.46s`**) | `artifacts/harbor_031_validation.json` |
+| **Harbor `0.31.0` `nop`** | **`reward = 0.0`**, `0` errored trials (`32 errors in 0.59s`), `uid=999, reward_writable=false, wal=true` | `artifacts/harbor_031_validation.json` |
+| **Harbor `0.31.0` `oracle`** | **`reward = 1.0`**, `0` errored trials (**`32 passed in 19.70s`**) | `artifacts/harbor_031_validation.json` |
 | **Standalone Docker Baseline** | **`reward = 0.0`**, `0/32` passed | `artifacts/baseline_report.json` |
 | **Standalone Docker Oracle** | **`reward = 1.0`**, **`32/32` passed**, `0` failed, `0` errors | `artifacts/solution_report.json` |
 | **Semantic Mutation Suite** | **`24 / 24` genuinely killed (`100.0%`)**, `0` survived, `0` invalid | `tests/mutation/mutation_report.json` |

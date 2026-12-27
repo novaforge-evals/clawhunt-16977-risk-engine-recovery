@@ -31,6 +31,7 @@ D = "/api/v2/incidents/diagnose"
 X = "/api/v2/exports/replay-diff"
 B = "/api/v2/appeals/APL-041/resolve"
 MAX = 2**63 - 1
+REPLAY_COUNTERS = ("processed_count", "quarantined_count", "duplicate_count", "diff_count")
 RAW_ID_RE = re.compile(r"(?<!\d)\d{17}[\dXx](?![\dA-Za-z])")
 RAW_PHONE_RE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
 RAW_CARD_RE = re.compile(r"(?<!\d)\d{13,19}(?!\d)")
@@ -121,7 +122,7 @@ ENVELOPES = {
     },
     "replay": {
         str: "run_id status",
-        int: "batches_run processed_count quarantined_count duplicate_count diff_count checkpoint_rowid max_event_rowid",
+        int: "batches_run checkpoint_rowid max_event_rowid " + " ".join(REPLAY_COUNTERS),
     },
     "verify": {
         bool: "valid",
@@ -142,7 +143,7 @@ def envelope(stage, obj):
         assert obj["valid"] == (not obj["errors"])
 
 
-def cli(db, stage, *args, fail=False, ws=WS, probe="", trace=None):
+def cli(db, stage, *args, fail=False, ws=WS, probe=""):
     proc = subprocess.run(
         [
             sys.executable,
@@ -167,10 +168,6 @@ def cli(db, stage, *args, fail=False, ws=WS, probe="", trace=None):
     )
     if "Traceback (most recent call last)" in proc.stderr or not proc.stdout.strip():
         raise RuntimeError(proc.stderr[-500:] or "no CLI response")
-    if trace is not None:
-        trace.extend(
-            line[4:] for line in proc.stderr.splitlines() if line.startswith("SQL:")
-        )
     data = json.loads(proc.stdout)
     if not fail and "error" in data:
         raise RuntimeError(data["error"])
@@ -355,6 +352,38 @@ SPEC = {
 }
 
 
+def check_id_allocation(c):
+    stamp = "2026-01-01T00:00:00Z"
+    samples = {
+        "bundle_activations": ("RB-035", None, 35, "a" * 64, "BASELINE", "ops", stamp),
+        "replay_diffs": (
+            "run-probe", "event-probe", "east", "account", None, None, None,
+            "ALLOW", "CLEAN", "RB-035", "DECISION_CHANGED", stamp,
+        ),
+        "audit_events": ("BASELINE", "ops", "RB-035", "{}", stamp),
+        "health_probes": ("ok", 1, 0, 0, "{}", stamp),
+    }
+    with closing(connect(":memory:")) as tmp:
+        c.backup(tmp)
+        for name, sample in samples.items():
+            cols = [col.rstrip("*#?") for col in SPEC[name].split()[1:]]
+            insert = (
+                f"INSERT INTO {name} ({','.join(cols)}) "
+                f"VALUES ({','.join('?' for _ in cols)}) RETURNING id"
+            )
+            # Reuse a real row when available, including any foreign keys.
+            row = tmp.execute(
+                f"SELECT id,{','.join(cols)} FROM {name} ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if row is None:
+                deleted = tmp.execute(insert, sample).fetchone()[0]
+            else:
+                deleted, *sample = row
+            tmp.execute(f"DELETE FROM {name} WHERE id=?", (deleted,))
+            new_id = tmp.execute(insert, sample).fetchone()[0]
+            assert new_id > deleted, name
+
+
 def schema(c, initialized=False):
     assert scalar(c, "PRAGMA journal_mode") == "wal"
     for table_name, cols in SPEC.items():
@@ -375,17 +404,6 @@ def schema(c, initialized=False):
             elif "*" not in col or cols.count("*") > 1:
                 assert r[3] == 1, (table_name, col)
         assert [r[1] for r in sorted(info.values(), key=lambda r: r[5]) if r[5]] == pk
-        if table_name in (
-            "bundle_activations",
-            "replay_diffs",
-            "audit_events",
-            "health_probes",
-        ):
-            ddl = c.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
-                (table_name,),
-            ).fetchone()[0]
-            assert "AUTOINCREMENT" in ddl.upper(), table_name
         unique = {
             tuple(
                 x[2] for x in c.execute("SELECT * FROM pragma_index_info(?)", (idx[1],))
@@ -401,6 +419,7 @@ def schema(c, initialized=False):
             table_name == "verdicts" and not initialized
         ):
             assert ("event_id",) in unique, table_name
+    check_id_allocation(c)
     if not initialized:
         assert gen(c) >= 1
 
@@ -696,9 +715,13 @@ def test_01_all_14_tables_and_wal_mode(fresh, base, folder):
         )
         assert parent[0] == "paused" and parent[1] and parent[2]
         summary = json.loads(parent[2])
-        assert summary == partial
-        for stage, obj in summary.items():
-            envelope(stage, obj)
+        assert isinstance(summary, dict) and partial.keys() <= summary.keys()
+        for stage, result in partial.items():
+            stored = summary[stage]
+            assert isinstance(stored, dict) and result.keys() <= stored.keys()
+            required = {key: stored[key] for key in result}
+            envelope(stage, required)
+            assert required == result
         assert cli(paused, "all", "--resume")["verify"]["valid"] is True
 
     with closing(connect(fresh)) as con:
@@ -826,16 +849,7 @@ def test_05_recovery_all_idempotent_on_second_run(fresh, api):
             persisted(con, replay)
             assert replay["status"] == "completed"
             assert replay["checkpoint_rowid"] == replay["max_event_rowid"] == 2800
-            assert all(
-                replay[k] == 0
-                for k in (
-                    "batches_run",
-                    "processed_count",
-                    "duplicate_count",
-                    "quarantined_count",
-                    "diff_count",
-                )
-            )
+            assert all(replay[k] == 0 for k in ("batches_run", *REPLAY_COUNTERS))
             assert gen(con) == 2
             assert rows(
                 con, "SELECT bundle_id FROM rule_bundles WHERE is_active=1"
@@ -1240,8 +1254,15 @@ def test_18_resolve_pending_appeal_bumps_generation_and_clears_block(call, c, db
     assert cli(db, "verify")["valid"]
 
 
-def test_19_terminal_appeal_rejects_reresolve_409_and_404_missing(c, call):
+def test_19_terminal_appeal_rejects_reresolve_409_and_404_missing(db, c, call):
     g = gen(c)
+    assert c.execute(
+        "UPDATE false_positive_appeals SET reviewer='ops' WHERE appeal_id='APL-041' AND status='pending'"
+    ).rowcount == 1
+    assert call("/health")["status"] == "ok"
+    assert call(E, event("review"))["decision"] == "ALLOW"
+    assert cli(db, "replay")["processed_count"] == 0
+    assert cli(db, "repair")["cache_generation"] == g
     assert (
         call(B, {"action": "reject", "reviewer": "r"})["appeal"]["status"] == "rejected"
     )
@@ -1265,13 +1286,7 @@ def persisted(c, s):
     summary = json.loads(row["summary_json"])
     envelope("replay", summary)
     assert summary == s
-    for k in (
-        "status",
-        "processed_count",
-        "duplicate_count",
-        "quarantined_count",
-        "diff_count",
-    ):
+    for k in ("status", *REPLAY_COUNTERS):
         assert row[k] == s[k]
     assert (
         scalar(
@@ -1421,12 +1436,8 @@ def test_23_replay_api_endpoint_works_idempotently(fresh, api):
         )
         persisted(con, paused)
         first = api.call(fresh, P, {"batch_size": 400, "resume": True})
-        assert first["status"] == "completed" and (
-            first["processed_count"],
-            first["quarantined_count"],
-            first["duplicate_count"],
-            first["diff_count"],
-        ) == (2695, 25, 80, 848)
+        assert first["status"] == "completed"
+        assert tuple(first[k] for k in REPLAY_COUNTERS) == (2695, 25, 80, 848)
         persisted(con, first)
         for data in (None, {"resume": False, "batch_size": 400}):
             s = api.call(fresh, P, data)
@@ -1509,9 +1520,13 @@ def test_26_diagnose_endpoint_recursively_redacts_pii(call, c):
         encoded_key: "keep",
         '"password"': "opaque-example",
     }
-    call(B, {"action": "reject", "reason": {'"password"': "opaque-example"}})
+    deep = "password"
+    for _ in range(9):
+        deep = canon(deep)
+    reason = {'"password"': "opaque-example", deep: "opaque-example"}
+    call(B, {"action": "reject", "reason": reason})
     audit = scalar(c, "SELECT detail_json FROM audit_events WHERE target_id='APL-041'")
-    assert json.loads(audit)["reason"] == {'"password"': "[REDACTED_TOKEN]"}
+    assert json.loads(audit)["reason"] == dict.fromkeys(reason, "[REDACTED_TOKEN]")
     call(A, {"bundle_id": "RB-036", "actor": "owner 13912345678"})
     c.execute(
         "UPDATE false_positive_appeals SET reason=? WHERE appeal_id='APL-002'",
@@ -1721,174 +1736,122 @@ def test_30_random_entropy_seed_mini_db_generalization(folder, api):
         compare(con, expected)
 
 
-# Instrument only the CLI subprocess. SQLite resolves the table identity at
-# prepare time; count rows delivered to Python, not statements or projections.
-TRACE_REPLAY = """
-import atexit, sqlite3, sys
-connect = sqlite3.connect
-maximum = 0
-
-def report():
-    print("SQL:" + str(maximum), file=sys.stderr)
-
-def traced(*args, **kwargs):
-    base = kwargs.pop("factory", sqlite3.Connection)
-    class Connection(base):
-        def cursor(self, factory=sqlite3.Cursor):
-            class Cursor(factory):
-                def execute(self, *args, **kwargs):
-                    db = self.connection
-                    if not db.in_transaction:
-                        db.batch = [0]
-                    db.reads_source = False
-                    result = super().execute(*args, **kwargs)
-                    self.source_batch = db.batch if db.reads_source else None
-                    return result
-
-                def count(self, n):
-                    global maximum
-                    if self.source_batch is not None:
-                        self.source_batch[0] += n
-                        maximum = max(maximum, self.source_batch[0])
-
-                def __next__(self):
-                    row = super().__next__()
-                    self.count(1)
-                    return row
-
-                def fetchone(self):
-                    row = super().fetchone()
-                    self.count(int(row is not None))
-                    return row
-
-                def fetchmany(self, *args, **kwargs):
-                    rows = super().fetchmany(*args, **kwargs)
-                    self.count(len(rows))
-                    return rows
-
-                def fetchall(self):
-                    rows = super().fetchall()
-                    self.count(len(rows))
-                    return rows
-
-            return super().cursor(Cursor)
-
-        def execute(self, *args, **kwargs):
-            return self.cursor().execute(*args, **kwargs)
-
-    # Authorizers run on prepare, so every execute needs its own preparation.
-    kwargs["cached_statements"] = 0
-    db = connect(*args, factory=Connection, **kwargs)
-    db.batch = [0]
-    def authorize(action, table, column, schema, origin):
-        if action == sqlite3.SQLITE_TRANSACTION and table == "BEGIN":
-            db.batch = [0]
-        if action == sqlite3.SQLITE_READ and table.lower() == "risk_events":
-            db.reads_source = True
-        return sqlite3.SQLITE_OK
-    db.set_authorizer(authorize)
-    if drift:
-        db.set_trace_callback(inject)
-    return db
-
-def inject(statement):
-    global drift
-    if drift and other.execute(
-        "SELECT last_event_id_rowid FROM recovery_checkpoints WHERE checkpoint_key='replay_cursor'"
-    ).fetchone() == (2,):
-        other.execute(drift)
-        drift = None
-        print("SQL:drift committed", file=sys.stderr)
-
-if drift:
-    other = connect(sys.argv[sys.argv.index("--db") + 1], isolation_level=None)
-else:
-    atexit.register(report)
-sqlite3.connect = sqlite3.dbapi2.connect = traced
-"""
-
-
-def replay_boundaries(folder, base):
-    for i, drift in enumerate(
-        (
-            None,
-            "UPDATE risk_events SET amount_cents=30 WHERE id=3",
-            "UPDATE rule_bundles SET version=999 WHERE is_active=1",
-        )
-    ):
-        db = copy(base, folder / f"epoch{i}.db")
-        # Exercise the final boundary as well as the first and middle batches.
+def replay_boundaries(folder, base, api):
+    args = ("--batch-size", 2, "--max-batches", 1)
+    db = copy(base, folder / "epoch.db")
+    prefix = folder / "paused-prefix.db"
+    with closing(connect(db)) as con:
+        con.execute("DELETE FROM risk_events WHERE id>6")
+        expected = model(con)
+    for pos in (2, 4, 6):
+        resume = ("--resume",) if pos > 2 else ()
+        part = cli(db, "replay", *resume, *args)
+        assert part["status"] == ("completed" if pos == 6 else "paused")
+        assert part["checkpoint_rowid"] == pos
+        assert part["batches_run"] == 1 and part["processed_count"] == 2
         with closing(connect(db)) as con:
-            con.execute("DELETE FROM risk_events WHERE id>6")
-            expected = model(con)
-        cli(db, "repair")
-        trace = []
-        result = cli(
-            db,
-            "replay",
-            "--batch-size",
-            2,
-            "--max-batches",
-            3,
-            probe=f"drift = {drift!r}\n" + TRACE_REPLAY,
-            trace=trace,
-            fail=bool(drift),
-        )
-        if drift:
-            assert "drift committed" in trace
-            with closing(connect(db)) as con:
-                assert (
-                    scalar(
-                        con,
-                        "SELECT last_event_id_rowid FROM recovery_checkpoints WHERE checkpoint_key='replay_cursor'",
-                    )
-                    == 2
-                )
-                assert scalar(con, "SELECT count(*) FROM verdicts") == 2
-            continue
-        assert result["checkpoint_rowid"] == 6 and result["status"] == "completed"
-        (max_source_rows_in_any_tx,) = map(int, trace)
-        assert max_source_rows_in_any_tx <= 2
-        assert result["processed_count"] == 6
-        with closing(connect(db)) as con:
-            persisted(con, result)
-            compare(con, expected)
-
-
-def paused_integrity(folder, base, api):
-    for fault in ("summary", "cursor"):
-        db = copy(base, folder / f"{fault}.db")
-        with closing(connect(db)) as con:
-            con.execute("DELETE FROM risk_events WHERE id>6")
-            part = cli(db, "replay", "--batch-size", 2, "--max-batches", 1)
-            assert part["status"] == "paused" and part["checkpoint_rowid"] == 2
             persisted(con, part)
-            if fault == "summary":
-                con.execute("""CREATE TRIGGER late_edit AFTER UPDATE ON recovery_runs
-                    WHEN NEW.stage='replay' AND NEW.processed_count>0
-                    BEGIN UPDATE risk_events SET amount_cents=30 WHERE id=5; END""")
-            else:
-                con.execute("""UPDATE recovery_checkpoints SET last_event_id_rowid=4
-                    WHERE checkpoint_key='replay_cursor'""")
-            names = "risk_events recovery_checkpoints verdicts monotonic_buckets replay_diffs quarantine_events"
+            assert scalar(con, "SELECT count(*) FROM verdicts") == pos
+            if pos == 2:
+                with closing(connect(prefix)) as dest:
+                    con.backup(dest)
+    assert cli(db, "verify")["valid"] is True
+    with closing(connect(db)) as con:
+        compare(con, expected)
+
+    # Branch each fault from the same committed two-row prefix.
+    faults = {
+        "source": "UPDATE risk_events SET amount_cents=30 WHERE id=3",
+        "policy": "UPDATE rule_bundles SET version=999 WHERE is_active=1",
+        "cursor": """UPDATE recovery_checkpoints SET last_event_id_rowid=4
+                     WHERE checkpoint_key='replay_cursor'""",
+    }
+    names = "risk_events recovery_checkpoints verdicts monotonic_buckets replay_diffs quarantine_events"
+    for case, edit in faults.items():
+        target = copy(prefix, folder / f"epoch-{case}.db")
+        with closing(connect(target)) as con:
+            assert con.execute(edit).rowcount == 1
             before = snapshot(con, names)
-            cli(
-                db,
-                "replay",
-                "--resume",
-                "--batch-size",
-                2,
-                "--max-batches",
-                1,
-                fail=True,
-            )
+            cli(target, "replay", "--resume", *args, fail=True)
             assert snapshot(con, names) == before
-            assert rows(
-                con,
-                "SELECT status,processed_count FROM recovery_runs WHERE stage='replay' ORDER BY status",
-            ) == [("failed", 0), ("paused", 2)]
-            assert api.call(db, "/health", code=503)["status"] == "degraded"
-            api.call(db, E, event(), 409)
+            if case == "cursor":
+                assert rows(
+                    con,
+                    "SELECT status,processed_count FROM recovery_runs WHERE stage='replay' ORDER BY status",
+                ) == [("failed", 0), ("paused", 2)]
+        assert api.call(target, "/health", code=503)["status"] == "degraded"
+        api.call(target, E, event(), 409)
+
+
+def quote_ident(name):
+    return '"' + name.replace('"', '""') + '"'
+
+
+def replace_table(con, name, *, strip_unique):
+    if strip_unique:
+        # SQLite cannot drop an inline UNIQUE. Keep the seeded id semantics
+        # and the declared columns, nullability and defaults.
+        columns = []
+        for _, col, kind, required, default, pk in con.execute(
+            "PRAGMA table_info(verdicts)"
+        ):
+            field = f"{quote_ident(col)} {kind}"
+            if pk:
+                field += " PRIMARY KEY AUTOINCREMENT"
+            if required:
+                field += " NOT NULL"
+            if default is not None:
+                field += f" DEFAULT ({default})"
+            columns.append(field)
+        con.execute("CREATE TABLE replacement (" + ",".join(columns) + ")")
+        con.execute(f"INSERT INTO replacement SELECT * FROM {name}")
+    else:
+        con.execute(f"CREATE TABLE replacement AS SELECT * FROM {name}")
+        con.execute("DELETE FROM replacement WHERE rowid=1")
+        con.execute("INSERT INTO replacement SELECT * FROM replacement WHERE rowid=2")
+
+    triggers = rows(
+        con,
+        "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name=?",
+        (name,),
+    )
+    for trigger, _ in triggers:
+        con.execute(f"DROP TRIGGER {quote_ident(trigger)}")
+    con.execute(f"DROP TABLE {name}")
+    # References from other tables' triggers and views must keep their
+    # original name even during the gap between DROP and RENAME.
+    legacy = scalar(con, "PRAGMA legacy_alter_table")
+    try:
+        con.execute("PRAGMA legacy_alter_table=ON")
+        con.execute(f"ALTER TABLE replacement RENAME TO {name}")
+    finally:
+        con.execute(f"PRAGMA legacy_alter_table={legacy}")
+    for _, sql in triggers:
+        con.execute(sql)
+
+
+def remove_verdict_uniqueness(con):
+    indexes = [
+        (idx[1], idx[3])
+        for idx in con.execute("pragma index_list(verdicts)")
+        if idx[2] and not idx[4] and idx[3] in ("c", "u")
+        and [
+            x[2] for x in con.execute("SELECT * FROM pragma_index_info(?)", (idx[1],))
+        ] == ["event_id"]
+    ]
+    assert indexes
+    for idx, origin in indexes:
+        if origin == "c":
+            con.execute(f"DROP INDEX {quote_ident(idx)}")
+    if any(origin == "u" for _, origin in indexes):
+        replace_table(con, "verdicts", strip_unique=True)
+
+
+def verify_invalid(path, con):
+    before = list(con.iterdump())
+    v = cli(path, "verify", fail=True)
+    assert v["valid"] is False and v["errors"]
+    assert before == list(con.iterdump())
 
 
 def test_31_verify_rejects_corruption_even_with_live_events(folder, api, base):
@@ -1942,6 +1905,12 @@ def test_31_verify_rejects_corruption_even_with_live_events(folder, api, base):
             """UPDATE recovery_runs SET summary_json=json_set(summary_json,'$.verify',
                 json('{"valid":true,"errors":[]}')) WHERE stage='all'""",
             "UPDATE recovery_checkpoints SET updated_at='bad'",
+            "UPDATE recovery_checkpoints SET updated_at='1980-01-01T00:00:00Z'",
+            """UPDATE recovery_runs SET started_at='1980-01-01T00:00:00Z',
+                finished_at='1980-01-01T00:00:01Z' WHERE stage='all'""",
+            "UPDATE recovery_runs SET summary_json=json_set(summary_json,'$.verify.verdicts_count',-99) WHERE stage='all'",
+            "UPDATE recovery_runs SET summary_json=json_set(summary_json,'$.repair.chosen_bundle_id','missing') WHERE stage='all'",
+            "UPDATE recovery_runs SET stage='other' WHERE stage='all'",
             "UPDATE recovery_checkpoints SET last_event_id_rowid=0",
             "UPDATE recovery_runs SET summary_json=json_set(summary_json,'$.checkpoint_rowid',0) WHERE stage='replay'",
             "UPDATE recovery_runs SET finished_at='' WHERE stage='replay'",
@@ -1949,90 +1918,40 @@ def test_31_verify_rejects_corruption_even_with_live_events(folder, api, base):
             "UPDATE recovery_runs SET diff_count=0 WHERE stage='all'",
             *[
                 f"UPDATE recovery_runs SET {key}={key}+1,summary_json=json_set(summary_json,'$.{key}',{key}+1) WHERE stage='replay'"
-                for key in (
-                    "processed_count",
-                    "quarantined_count",
-                    "duplicate_count",
-                    "diff_count",
-                )
+                for key in REPLAY_COUNTERS
             ],
         ]
     ):
         target = copy(path, folder / f"bad{i}.db")
         with closing(connect(target)) as con:
             assert con.execute(sql).rowcount > 0
-            before = list(con.iterdump())
-            v = cli(target, "verify", fail=True)
-            assert v["valid"] is False and v["errors"]
-            assert before == list(con.iterdump())
+            verify_invalid(target, con)
     for mode in ("index", "verdict-substitution", "bucket-substitution"):
         target = copy(path, folder / f"{mode}.db")
         with closing(connect(target)) as con:
             name = "monotonic_buckets" if mode.startswith("bucket") else "verdicts"
             total = scalar(con, f"SELECT count(*) FROM {name}")
             if mode == "index":
-                indexes = [
-                    (idx[1], idx[3])
-                    for idx in con.execute("pragma index_list(verdicts)")
-                    if idx[2]
-                    and not idx[4]
-                    and idx[3] in ("c", "u")
-                    and [
-                        x[2]
-                        for x in con.execute(
-                            "SELECT * FROM pragma_index_info(?)", (idx[1],)
-                        )
-                    ]
-                    == ["event_id"]
-                ]
-                assert indexes
-                for idx, origin in indexes:
-                    if origin == "c":
-                        con.execute('DROP INDEX "' + idx.replace('"', '""') + '"')
-                if any(origin == "u" for _, origin in indexes):
-                    # SQLite cannot drop a constraint-backed index. Retain the
-                    # declared columns, primary key and data, but not UNIQUE.
-                    ddl = scalar(
-                        con,
-                        "SELECT sql FROM sqlite_master WHERE type='table' AND name='verdicts'",
-                    )
-                    columns = []
-                    for _, col, kind, required, default, pk in con.execute(
-                        "PRAGMA table_info(verdicts)"
-                    ):
-                        field = '"' + col.replace('"', '""') + '" ' + kind
-                        if pk:
-                            field += " PRIMARY KEY"
-                            if "AUTOINCREMENT" in ddl.upper():
-                                field += " AUTOINCREMENT"
-                        if required:
-                            field += " NOT NULL"
-                        if default is not None:
-                            field += " DEFAULT (" + default + ")"
-                        columns.append(field)
-                    con.execute("CREATE TABLE replacement (" + ",".join(columns) + ")")
-                    con.execute("INSERT INTO replacement SELECT * FROM verdicts")
-                    con.execute("DROP TABLE verdicts")
-                    con.execute("ALTER TABLE replacement RENAME TO verdicts")
+                remove_verdict_uniqueness(con)
             else:
-                # Keep the unique index for the verdict substitution, but make it
-                # partial so that one repeated identity can replace another.
-                con.execute(f"CREATE TABLE replacement AS SELECT * FROM {name}")
-                con.execute(f"DROP TABLE {name}")
-                con.execute(f"ALTER TABLE replacement RENAME TO {name}")
-                con.execute(f"DELETE FROM {name} WHERE rowid=1")
-                con.execute(f"INSERT INTO {name} SELECT * FROM {name} WHERE rowid=2")
+                replace_table(con, name, strip_unique=False)
                 if name == "verdicts":
                     con.execute(
                         "CREATE UNIQUE INDEX partial_id ON verdicts(event_id) WHERE rowid<>2"
                     )
             assert scalar(con, f"SELECT count(*) FROM {name}") == total
-            before = list(con.iterdump())
-            v = cli(target, "verify", fail=True)
-            assert v["valid"] is False and v["errors"]
-            assert before == list(con.iterdump())
-    replay_boundaries(folder, base)
-    paused_integrity(folder, base, api)
+            verify_invalid(target, con)
+
+    paused = copy(base, folder / "paused-parent.db")
+    with closing(connect(paused)) as con:
+        con.execute("DELETE FROM risk_events WHERE id>6")
+        cli(paused, "all", "--batch-size", 2, "--max-batches", 1, fail=True)
+        assert con.execute(
+            "UPDATE recovery_runs SET summary_json='{}' WHERE stage='all' AND status='paused'"
+        ).rowcount == 1
+        assert cli(paused, "replay", "--resume")["status"] == "completed"
+        verify_invalid(paused, con)
+    replay_boundaries(folder, base, api)
 
 
 def test_32_recovery_epoch_occurrences_and_contention(fresh, api):

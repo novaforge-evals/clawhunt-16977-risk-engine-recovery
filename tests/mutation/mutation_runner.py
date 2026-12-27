@@ -106,11 +106,12 @@ MUTANTS = [
     ),
     (
         R,
-        # Mutate the actual read after the persisted cursor integrity check.
+        # Revisit the last committed row but still advance: a full rewind is
+        # now rejected by the no-progress guard before a result can be graded.
         "(pos, end, size),",
-        "(0 if resume and not stats['batches_run'] else pos, end, size),",
+        "(pos - 1 if resume and not stats['batches_run'] else pos, end, size),",
         20,
-        "Re-read first batch on resume",
+        "Re-read the checkpoint row on resume",
     ),
     (R, 'reject(c, raw, reason, raw["id"])', "pass", 24, "Drop malformed source rows"),
     (S, "(?P<ID>", "(?P<ID>(?!)", 18, "Disable ID replacement"),

@@ -23,6 +23,7 @@ _PATTERN = re.compile(
     r"|(?P<PHONE>(?<!\d)1[3-9]\d{9}(?!\d))"
 )
 _CSV_DANGER_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_MAX_DEPTH = 48
 
 
 def _reject_constant(value):
@@ -38,7 +39,7 @@ def decode_json(text):
 
 def key_mask(key):
     key = key.strip()
-    for _ in range(8):
+    for _ in range(_MAX_DEPTH):
         if not key.startswith('"'):
             break
         try:
@@ -64,7 +65,7 @@ def redact_text(text):
 
 
 def redact_value(value, depth=0):
-    if depth > 48:
+    if depth > _MAX_DEPTH:
         return "[REDACTED]"
     if isinstance(value, dict):
         result = {}

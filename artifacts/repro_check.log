@@ -1,4 +1,4 @@
-[repro] Started at 2026-12-27T04:48:55Z
+[repro] Started at 2026-12-27T05:54:40Z
 [repro] Deterministic seed SHA-256 MATCH: bc4ea32475c68feca04198d4a473ae3c7043bfebb71564c4ced6279efb3289f1
 [repro] Seed manifest tables: {"risk_events": 2800, "sliding_counters": 380, "rule_bundles": 36, "cache_entries": 88, "verdicts": 2775, "false_positive_appeals": 95}
 [repro] Static inventory and legacy workspace sync passed.

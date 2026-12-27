@@ -210,10 +210,6 @@ def advance(c, bundle, reason):
         raise ValueError("generation exhausted")
     gen = bump_generation(c, reason)
     approved = approvals(c)
-    # Index the exact policy snapshot for point lookups, never enumerate appeals
-    # or deserialize the full policy's exemption list on the batch path.
-    c.execute("DELETE FROM _exemptions")
-    c.executemany("INSERT INTO _exemptions VALUES(?,?)", json.loads(approved))
     c.execute(
         "INSERT INTO _policies VALUES(?,?,?,?,?,?)",
         (
@@ -402,7 +398,7 @@ REQUIRED_TABLES = frozenset(
     verdicts false_positive_appeals recovery_runs recovery_checkpoints replay_diffs
     quarantine_events idempotency_keys audit_events health_probes cache_entries
     _epoch _epoch_guard _source_quarantines _bindings _live _live_rejections
-    _policies _exemptions _legacy_verdicts_snapshot
+    _policies _legacy_verdicts_snapshot
 """.split()
 )
 
@@ -418,6 +414,7 @@ def recovery_ready(c):
             not ep
             or ep["completed"] != 1
             or ep["committed_cursor"] != ep["boundary"]
+            or boundary(c) != ep["boundary"]
             or not valid_checkpoint(c, ep)
         ):
             return False
@@ -462,7 +459,8 @@ def ready(c):
 
 def blacklist(c, tenant, account, rules, gen, ts):
     cleared = c.execute(
-        "SELECT 1 FROM _exemptions WHERE tenant_id=? AND account_id=?",
+        """SELECT 1 FROM false_positive_appeals
+        WHERE tenant_id=? AND account_id=? AND status='approved' LIMIT 1""",
         (tenant, account),
     ).fetchone()
     blocked = account in rules["blacklist_accounts"] and not cleared

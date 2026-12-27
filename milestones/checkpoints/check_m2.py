@@ -1,6 +1,25 @@
 from support import db, t, closing
 
+
+def approved_cache(c):
+    return t.rows(
+        c,
+        """SELECT e.tenant_id,e.account_id,e.decision,e.generation FROM cache_entries e
+        WHERE EXISTS (SELECT 1 FROM false_positive_appeals a
+        WHERE a.status='approved' AND a.tenant_id=e.tenant_id AND a.account_id=e.account_id)""",
+    )
+
+
 with closing(t.connect(db)) as c:
+    initial = t.scalar(
+        c, "SELECT coalesce((SELECT generation FROM cache_generations WHERE scope='global'),0)"
+    )
+    stale = {
+        (tenant, account)
+        for tenant, account, decision, generation in approved_cache(c)
+        if decision == "BLOCK" or generation != initial
+    }
+    assert len(stale) == 18
     names = "rule_bundles bundle_activations cache_entries cache_generations verdicts audit_events"
     before = t.snapshot(c, names)
     c.execute(
@@ -21,13 +40,8 @@ with closing(t.connect(db)) as c:
     assert t.rows(
         c, "SELECT bundle_id,previous_bundle_id,checksum_sha256 FROM bundle_activations"
     ) == [(bid, None, h)]
-    approved = t.rows(
-        c,
-        """SELECT e.decision,e.generation FROM cache_entries e
-        WHERE EXISTS (SELECT 1 FROM false_positive_appeals a
-        WHERE a.status='approved' AND a.tenant_id=e.tenant_id AND a.account_id=e.account_id)""",
-    )
-    expected = ("ALLOW", t.gen(c))
-    assert all(row == expected for row in approved)
-    assert approved.count(expected) >= 18
+    approved = approved_cache(c)
+    current = t.gen(c)
+    assert stale <= {(tenant, account) for tenant, account, _, _ in approved}
+    assert all(d == "ALLOW" and g == current for _, _, d, g in approved)
 print("M2 PASSED")

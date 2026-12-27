@@ -21,7 +21,7 @@
 | `M11` | `recovery.py` | `test_outputs.py::test_08_monotonic_bucket_integer_conservation_exact` | **KILLED** | Double count retries in buckets but keep verdict uniqueness |
 | `M12` | `recovery.py` | `test_outputs.py::test_11_repair_resolves_split_brain_to_single_rb035` | **KILLED** | Select oldest active rule |
 | `M13` | `evaluator.py` | `test_outputs.py::test_11_repair_resolves_split_brain_to_single_rb035` | **KILLED** | Do not clear approved blocks at repair |
-| `M14` | `recovery.py` | `test_outputs.py::test_20_resumable_replay_matches_full_replay` | **KILLED** | Re-read first batch on resume |
+| `M14` | `recovery.py` | `test_outputs.py::test_20_resumable_replay_matches_full_replay` | **KILLED** | Re-read the checkpoint row on resume |
 | `M15` | `recovery.py` | `test_outputs.py::test_24_malformed_events_quarantined_with_hash_and_redaction` | **KILLED** | Drop malformed source rows |
 | `M16` | `redaction.py` | `test_outputs.py::test_18_resolve_pending_appeal_bumps_generation_and_clears_block` | **KILLED** | Disable ID replacement |
 | `M17` | `redaction.py` | `test_outputs.py::test_26_diagnose_endpoint_recursively_redacts_pii` | **KILLED** | Disable phone replacement |

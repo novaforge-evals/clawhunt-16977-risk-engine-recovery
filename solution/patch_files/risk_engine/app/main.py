@@ -275,13 +275,6 @@ def resolve(appeal_id: str, raw: bytes = Depends(content)):
         )
         if action == "approve":
             gen = advance(c, bundle, "APPEAL_APPROVED")
-        else:
-            # Rejection advances the appeal revision, not the exemption set or generation.
-            c.execute(
-                "UPDATE _policies SET appeals_seq=appeals_seq+1 WHERE generation=?",
-                (gen,),
-            )
-            current(c)
         audit(
             c,
             "APPEAL_RESOLVED",

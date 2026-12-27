@@ -50,20 +50,84 @@ PARENT_FIELDS = {
 }
 
 
-def parent_envelope(parent):
-    if type(parent) is not dict or set(parent) != {*PARENT_FIELDS, "replay"}:
+def parent_envelope(parent, *, exact):
+    stages = {*PARENT_FIELDS, "replay"}
+    if not isinstance(parent, dict) or not stages <= parent.keys():
+        return False
+    if exact and parent.keys() != stages:
         return False
     for stage, spec in PARENT_FIELDS.items():
         data = parent[stage]
         fields = {k: kind for kind, keys in spec.items() for k in keys.split()}
-        if type(data) is not dict or data.keys() != fields.keys():
+        if not isinstance(data, dict) or not fields.keys() <= data.keys():
+            return False
+        if exact and data.keys() != fields.keys():
             return False
         for key, kind in fields.items():
-            if type(data[key]) is not kind:
+            if type(data[key]) is not kind or (kind is int and data[key] < 0):
                 return False
             if kind is list and not all(type(item) is str for item in data[key]):
                 return False
     return type(parent["replay"]) is dict
+
+
+def check_parents(c, runs, replays, times, source_count, actual_count, check):
+    for i, row in enumerate(runs):
+        if row["stage"] != "all" or row["finished_at"] is None:
+            continue
+        status = row["status"]
+        check(status in ("paused", "completed", "failed", "abandoned"), "ALL_STATUS")
+        # An interruption before the first atomic batch leaves no child summary.
+        if status in ("failed", "abandoned") and row["summary_json"] is None:
+            continue
+        parent = decode_json(row["summary_json"])
+        completed_parent = status == "completed"
+        if status in ("paused", "completed") and not parent_envelope(
+            parent, exact=completed_parent
+        ):
+            check(False, "ALL_SUMMARY")
+            continue
+        # The writer lease serializes each parent and its replay. Do not let
+        # a substituted summary select a different child with similar counters.
+        child = parent["replay"]
+        replay = runs[i + 1]
+        rid = replay["run_id"]
+        start, finish = times[row["run_id"]]
+        check(
+            replay["stage"] == "replay"
+            and child["run_id"] == rid
+            and start <= times[rid][1]
+            and finish >= times[rid][0],
+            "ALL_ATTRIBUTION",
+        )
+        if status not in ("paused", "completed"):
+            continue
+        expected = replays[rid]
+        check(
+            row["batch_size"] == replay["batch_size"]
+            and child["status"] == status
+            and canonical({k: child[k] for k in expected}) == canonical(expected)
+            and (not completed_parent or child.keys() == expected.keys())
+            and all(row[k] == child[k] for k in COUNTERS),
+            "ALL_SUMMARY",
+        )
+        if completed_parent:
+            result = parent["verify"]
+            check(
+                result["valid"]
+                and not result["errors"]
+                # The replay prefix precedes any live writes. Later live
+                # verdicts may have raised the total since this parent ran.
+                and source_count <= result["verdicts_count"] <= actual_count,
+                "ALL_VERIFY",
+            )
+            check(
+                c.execute(
+                    "SELECT 1 FROM rule_bundles WHERE bundle_id=?",
+                    (parent["repair"]["chosen_bundle_id"],),
+                ).fetchone(),
+                "ALL_BUNDLE",
+            )
 
 
 def unique_verdict_index(c):
@@ -75,7 +139,7 @@ def unique_verdict_index(c):
     )
 
 
-def check_runs(c, ep, outcomes, check):
+def check_runs(c, ep, outcomes, source_count, actual_count, check):
     """Partition independently reconstructed source outcomes by committed cursor."""
     end = ep["boundary"]
     check(ep["committed_cursor"] == end and valid_checkpoint(c, ep), "CHECKPOINT")
@@ -89,6 +153,10 @@ def check_runs(c, ep, outcomes, check):
     completed = False
     for row in runs:
         rid, status = row["run_id"], row["status"]
+        check(
+            row["stage"] in ("init", "diagnose", "repair", "replay", "verify", "all"),
+            "RUN_STAGE",
+        )
         started = instant(row["started_at"])
         if row["finished_at"] is not None:
             finished = instant(row["finished_at"])
@@ -116,7 +184,6 @@ def check_runs(c, ep, outcomes, check):
             )
             continue
         summary = decode_json(row["summary_json"])
-        replays[rid] = summary, size
         pos = summary["checkpoint_rowid"]
         start = offset
         counts = Counter()
@@ -144,6 +211,7 @@ def check_runs(c, ep, outcomes, check):
             max_event_rowid=end,
             **{k: counts[k] for k in COUNTERS},
         )
+        replays[rid] = expected
         check(canonical(summary) == canonical(expected), "RUN_SUMMARY")
         completed |= status == "completed"
     check(completed and offset == len(outcomes), "RUN_TOTALS")
@@ -151,25 +219,15 @@ def check_runs(c, ep, outcomes, check):
         last_size == ep["committed_batch_size"] and last_run == ep["committed_run"],
         "CHECKPOINT_ATTRIBUTION",
     )
-    for row in runs:
-        if row["stage"] != "all" or row["status"] != "completed":
-            continue
-        parent = decode_json(row["summary_json"])
-        if not parent_envelope(parent):
-            check(False, "ALL_SUMMARY")
-            continue
-        child = parent["replay"]
-        expected, size = replays[child["run_id"]]
+    if last_run is not None:
+        updated = c.execute(
+            "SELECT updated_at FROM recovery_checkpoints WHERE checkpoint_key='replay_cursor'"
+        ).fetchone()
         check(
-            row["run_id"] in times
-            and row["batch_size"] == size
-            and parent["verify"]["valid"] is True
-            and parent["verify"]["errors"] == []
-            and child["status"] == "completed"
-            and canonical(child) == canonical(expected)
-            and all(row[k] == child[k] for k in COUNTERS),
-            "ALL_SUMMARY",
+            updated and times[last_run][0] <= instant(updated[0]) <= times[last_run][1],
+            "CHECKPOINT_TIME",
         )
+    check_parents(c, runs, replays, times, source_count, actual_count, check)
     check(
         all(
             owners.get(eid) == rid
@@ -235,9 +293,7 @@ def check_state(c, report):
         "GENERATION",
     )
     check(
-        policies[generation][2]
-        == set(map(tuple, json.loads(approvals(c))))
-        == set(map(tuple, c.execute("SELECT tenant_id,account_id FROM _exemptions"))),
+        policies[generation][2] == set(map(tuple, json.loads(approvals(c)))),
         "APPROVALS",
     )
     history = c.execute(
@@ -333,7 +389,7 @@ def check_state(c, report):
                 digest(canonical(raw)),
             )
         )
-    check_runs(c, ep, outcomes, check)
+    source_count = len(verdicts)
     report["rollback_accounts_checked"] = len(rollback)
     for r in c.execute("SELECT * FROM _live ORDER BY seq"):
         check(
@@ -346,6 +402,7 @@ def check_state(c, report):
                  window_count,window_amount_cents,source,decided_at FROM verdicts""")
     )
     report["verdicts_count"] = len(actual)
+    check_runs(c, ep, outcomes, source_count, len(actual), check)
     check(
         len(actual) == len(verdicts)
         and {r[0]: tuple(r)[1:-1] for r in actual} == verdicts,
