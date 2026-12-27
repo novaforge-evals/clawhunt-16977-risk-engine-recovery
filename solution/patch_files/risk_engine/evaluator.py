@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from datetime import datetime
+from datetime import UTC, datetime
 
 from .db import bump_generation, get_current_generation, utc_now
 from .redaction import decode_json, redact_value
@@ -188,18 +188,41 @@ def approvals(c):
     )
 
 
+def fingerprint(c):
+    h = hashlib.sha256()
+    for r in c.execute("SELECT * FROM risk_events ORDER BY id"):
+        h.update(canonical(tuple(r)).encode())
+    return h.hexdigest()
+
+
+def check_source(c, ep):
+    if ep and (
+        boundary(c) != ep["boundary"]
+        or fingerprint(c) != ep["digest"]
+        or guard(c)["source_seq"] != ep["source_seq"]
+    ):
+        raise RuntimeError("INPUT_CHANGED")
+
+
 def advance(c, bundle, reason):
+    check_source(c, c.execute("SELECT * FROM _epoch").fetchone())
     if get_current_generation(c) >= LIMIT:
         raise ValueError("generation exhausted")
     gen = bump_generation(c, reason)
+    approved = approvals(c)
+    # Index the exact policy snapshot for point lookups, never enumerate appeals
+    # or deserialize the full policy's exemption list on the batch path.
+    c.execute("DELETE FROM _exemptions")
+    c.executemany("INSERT INTO _exemptions VALUES(?,?)", json.loads(approved))
     c.execute(
-        "INSERT INTO _policies VALUES(?,?,?,?,?)",
+        "INSERT INTO _policies VALUES(?,?,?,?,?,?)",
         (
             gen,
             bundle["bundle_id"],
             bundle["checksum_sha256"],
             bundle["rules_json"],
-            approvals(c),
+            guard(c)["appeals_seq"],
+            approved,
         ),
     )
     clear_cache(c, gen)
@@ -239,11 +262,14 @@ def activate(c, target, previous, actor, kind):
     return out
 
 
-def current(c):
+def current(c, revision=None):
+    if revision is None:
+        revision = guard(c)
     rows = c.execute("SELECT * FROM rule_bundles WHERE is_active=1").fetchall()
     gen = get_current_generation(c)
     policy = c.execute(
-        "SELECT * FROM _policies ORDER BY generation DESC LIMIT 1"
+        """SELECT generation,bundle,checksum,rules,appeals_seq FROM _policies
+        ORDER BY generation DESC LIMIT 1"""
     ).fetchone()
     if (
         len(rows) != 1
@@ -255,7 +281,7 @@ def current(c):
             rows[0]["bundle_id"],
             rows[0]["checksum_sha256"],
             rows[0]["rules_json"],
-            approvals(c),
+            revision["appeals_seq"],
         )
         != tuple(policy)
     ):
@@ -271,72 +297,102 @@ def boundary(c):
     return c.execute("SELECT coalesce(max(id),0) FROM risk_events").fetchone()[0]
 
 
-def source_seq(c):
+def guard(c):
     triggers = c.execute(
-        """SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name='risk_events'
-        AND name IN ('_trg_re_ins','_trg_re_upd','_trg_re_del')"""
+        """SELECT count(*) FROM sqlite_master WHERE type='trigger' AND (
+        (tbl_name='risk_events' AND name IN ('_trg_re_ins','_trg_re_upd','_trg_re_del'))
+        OR (tbl_name='false_positive_appeals' AND name IN ('_trg_fpa_ins','_trg_fpa_upd','_trg_fpa_del')))"""
     ).fetchone()[0]
-    guard = c.execute("SELECT source_seq FROM _epoch_guard WHERE id=1").fetchone()
-    if triggers != 3 or not guard or type(guard[0]) is not int:
-        raise RuntimeError("SOURCE_GUARD_INVALID")
-    return guard[0]
+    row = c.execute(
+        "SELECT source_seq,appeals_seq FROM _epoch_guard WHERE id=1"
+    ).fetchone()
+    if triggers != 6 or not row or any(type(v) is not int for v in row):
+        raise RuntimeError("INVALID_GUARD")
+    return row
 
 
 def check_epoch(c, ep, *, online=False):
-    if not ep or source_seq(c) != ep["source_seq"] or boundary(c) != ep["boundary"]:
+    revision = guard(c)
+    if not ep or revision["source_seq"] != ep["source_seq"]:
         raise RuntimeError("INPUT_CHANGED")
-    bundle, gen = current(c)
+    bundle, gen = current(c, revision)
     identity = (bundle["bundle_id"], bundle["version"], bundle["checksum_sha256"])
     activation = c.execute(
         "SELECT bundle_id,version,checksum_sha256 FROM bundle_activations ORDER BY id DESC LIMIT 1"
     ).fetchone()
     if not activation or tuple(activation) != identity or bundle["status"] != "active":
         raise RuntimeError("INVALID_ACTIVATION")
-    # Only online operations may use a newer, legitimately advanced policy.
+    # Only completed epochs can follow legitimate policy changes.
     if not (online and gen > ep["generation"]) and (
         gen != ep["generation"]
         or identity != (ep["bundle_id"], ep["bundle_version"], ep["bundle_checksum"])
-        or appeals_digest(c) != ep["appeals_digest"]
+        or (not online and revision["appeals_seq"] != ep["appeals_seq"])
     ):
         raise RuntimeError("EPOCH_CHANGED")
     return bundle, gen
 
 
-def timestamp(value):
+def instant(value):
     if not isinstance(value, str) or len(value) <= 10:
-        return False
-    try:
-        datetime.fromisoformat(value)
-    except ValueError:
-        return False
-    return True
+        raise ValueError("INVALID_TIMESTAMP")
+    t = datetime.fromisoformat(value)
+    return t.astimezone(UTC) if t.tzinfo else t.replace(tzinfo=UTC)
 
 
-def valid_checkpoint(c, end):
+COUNTERS = ("processed_count", "quarantined_count", "duplicate_count", "diff_count")
+
+
+def committed_counts(row):
+    return canonical({k: row[k] for k in COUNTERS})
+
+
+def valid_checkpoint(c, ep):
     row = c.execute(
         "SELECT * FROM recovery_checkpoints WHERE checkpoint_key='replay_cursor'"
     ).fetchone()
-    return bool(
-        row
-        and row["last_event_id_rowid"] == end
-        and positive(row["batch_size"])
-        and timestamp(row["updated_at"])
-    )
+    pos, size = ep["committed_cursor"], ep["committed_batch_size"]
+    if row:
+        if row["last_event_id_rowid"] != pos or not positive(row["batch_size"]):
+            return False
+        instant(row["updated_at"])
+    if pos == 0:
+        return (
+            size == 0
+            and ep["committed_run"] is None
+            and (row is not None or not ep["completed"])
+        )
+    if not row or not positive(size) or row["batch_size"] != size:
+        return False
+    run = c.execute(
+        "SELECT * FROM recovery_runs WHERE stage='replay' AND run_id=?",
+        (ep["committed_run"],),
+    ).fetchone()
+    if (
+        not run
+        or run["batch_size"] != size
+        or (run["status"] == "completed") != bool(ep["completed"])
+        or committed_counts(run) != ep["committed_counts"]
+    ):
+        return False
+    try:
+        summary = decode_json(run["summary_json"])
+        return (
+            summary["run_id"] == ep["committed_run"]
+            and summary["checkpoint_rowid"] == pos
+            and summary["max_event_rowid"] == ep["boundary"]
+            and committed_counts(summary) == ep["committed_counts"]
+        )
+    except (LookupError, TypeError, ValueError, RecursionError):
+        return False
 
 
-def cache_coherent(c, gen, refresh=None):
-    # A new evaluation refreshes its own existing stale entry on a cache miss.
-    # Missing exemptions and stale entries for other accounts still fail closed.
-    tenant, account = (
-        (refresh["tenant_id"], refresh["account_id"]) if refresh else (None, None)
-    )
+def cache_coherent(c, gen):
     return not c.execute(
         """SELECT 1 FROM false_positive_appeals a
         LEFT JOIN cache_entries e USING(tenant_id,account_id)
         WHERE a.status='approved' AND (e.decision IS NOT 'ALLOW' OR e.generation IS NOT ?)
-        AND (e.tenant_id IS NULL OR e.tenant_id IS NOT ? OR e.account_id IS NOT ?)
         LIMIT 1""",
-        (gen, tenant, account),
+        (gen,),
     ).fetchone()
 
 
@@ -346,51 +402,51 @@ REQUIRED_TABLES = frozenset(
     verdicts false_positive_appeals recovery_runs recovery_checkpoints replay_diffs
     quarantine_events idempotency_keys audit_events health_probes cache_entries
     _epoch _epoch_guard _source_quarantines _bindings _live _live_rejections
-    _policies _legacy_verdicts_snapshot
+    _policies _exemptions _legacy_verdicts_snapshot
 """.split()
 )
 
 
-def ready(c, *, refresh=None):
+def recovery_ready(c):
     if not REQUIRED_TABLES.issubset(
         {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     ):
         return False
     try:
         ep = c.execute("SELECT * FROM _epoch").fetchone()
-        if not ep or ep["completed"] != 1 or not valid_checkpoint(c, ep["boundary"]):
+        if (
+            not ep
+            or ep["completed"] != 1
+            or ep["committed_cursor"] != ep["boundary"]
+            or not valid_checkpoint(c, ep)
+        ):
             return False
-        _, gen = check_epoch(c, ep, online=True)
-        if not cache_coherent(c, gen, refresh):
-            return False
+        check_epoch(c, ep, online=True)
         completed = False
         for row in c.execute(
             "SELECT * FROM recovery_runs WHERE stage='replay' AND status='completed'"
         ):
-            summary = decode_json(row["summary_json"])
-            if not (
-                timestamp(row["finished_at"])
-                and positive(row["batch_size"])
-                and summary["run_id"] == row["run_id"]
-                and summary["status"] == "completed"
-                and summary["checkpoint_rowid"]
-                == summary["max_event_rowid"]
-                == ep["boundary"]
-                and all(
-                    summary[k] == row[k]
-                    for k in (
-                        "processed_count",
-                        "quarantined_count",
-                        "duplicate_count",
-                        "diff_count",
-                    )
-                )
+            size = row["batch_size"]
+            if not positive(size) or instant(row["started_at"]) > instant(
+                row["finished_at"]
             ):
+                return False
+            n = sum(row[k] for k in COUNTERS[:3])
+            expected = dict(
+                run_id=row["run_id"],
+                status="completed",
+                checkpoint_rowid=ep["boundary"],
+                max_event_rowid=ep["boundary"],
+                batches_run=(n + size - 1) // size,
+                **{k: row[k] for k in COUNTERS},
+            )
+            if canonical(decode_json(row["summary_json"])) != canonical(expected):
                 return False
             completed = True
         return completed
     except (
         sqlite3.Error,
+        OverflowError,
         RuntimeError,
         LookupError,
         TypeError,
@@ -400,10 +456,13 @@ def ready(c, *, refresh=None):
         return False
 
 
+def ready(c):
+    return recovery_ready(c) and cache_coherent(c, get_current_generation(c))
+
+
 def blacklist(c, tenant, account, rules, gen, ts):
     cleared = c.execute(
-        """SELECT 1 FROM false_positive_appeals WHERE tenant_id=? AND account_id=?
-        AND status='approved' LIMIT 1""",
+        "SELECT 1 FROM _exemptions WHERE tenant_id=? AND account_id=?",
         (tenant, account),
     ).fetchone()
     blocked = account in rules["blacklist_accounts"] and not cleared

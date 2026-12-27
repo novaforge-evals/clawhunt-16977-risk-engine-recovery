@@ -5,23 +5,65 @@ import sqlite3
 from collections import Counter, defaultdict
 
 from .evaluator import (
+    COUNTERS,
     LIMIT,
+    approvals,
+    boundary,
     cache_coherent,
     canonical,
     count_stale_cache,
     current,
     digest,
+    fingerprint,
+    instant,
     normalize,
     parse_rules,
     positive,
     ready,
-    timestamp,
     valid_checkpoint,
 )
-from .recovery import fingerprint
 from .redaction import decode_json
 
-COUNTERS = ("processed_count", "quarantined_count", "duplicate_count", "diff_count")
+# Replay is checked against a fully reconstructed child below.
+PARENT_FIELDS = {
+    "diagnose": {
+        list: "active_bundles rollback_reset_accounts",
+        bool: "split_brain_detected",
+        int: (
+            "active_bundles_count rollback_reset_count stale_cache_count "
+            "malformed_events_count quarantine_count duplicate_event_ids_count cache_generation"
+        ),
+    },
+    "repair": {
+        str: "chosen_bundle_id",
+        bool: "reconciled_bundle",
+        int: "stale_cache_cleared cache_generation",
+    },
+    "verify": {
+        bool: "valid",
+        list: "errors",
+        int: (
+            "active_bundles_count verdicts_count quarantine_count monotonic_bucket_event_count "
+            "monotonic_bucket_amount_cents stale_cache_count rollback_accounts_checked"
+        ),
+    },
+}
+
+
+def parent_envelope(parent):
+    if type(parent) is not dict or set(parent) != {*PARENT_FIELDS, "replay"}:
+        return False
+    for stage, spec in PARENT_FIELDS.items():
+        data = parent[stage]
+        fields = {k: kind for kind, keys in spec.items() for k in keys.split()}
+        if type(data) is not dict or data.keys() != fields.keys():
+            return False
+        for key, kind in fields.items():
+            if type(data[key]) is not kind:
+                return False
+            if kind is list and not all(type(item) is str for item in data[key]):
+                return False
+    return type(parent["replay"]) is dict
 
 
 def unique_verdict_index(c):
@@ -33,23 +75,35 @@ def unique_verdict_index(c):
     )
 
 
-def check_runs(c, end, outcomes, check):
+def check_runs(c, ep, outcomes, check):
     """Partition independently reconstructed source outcomes by committed cursor."""
-    check(valid_checkpoint(c, end), "CHECKPOINT")
+    end = ep["boundary"]
+    check(ep["committed_cursor"] == end and valid_checkpoint(c, ep), "CHECKPOINT")
+    last_size = 0
+    last_run = None
+    times = {}
     runs = list(c.execute("SELECT * FROM recovery_runs ORDER BY rowid"))
     replays = {}
     owners = {}
     offset = 0
     completed = False
     for row in runs:
+        rid, status = row["run_id"], row["status"]
+        started = instant(row["started_at"])
+        if row["finished_at"] is not None:
+            finished = instant(row["finished_at"])
+            check(started <= finished, "RUN_TIME")
+            times[rid] = started, finished
+        else:
+            # The current all parent is still running during its verify stage.
+            check(row["stage"] == "all" and status == "running", "RUN_TIME")
         if row["stage"] != "replay":
             continue
-        rid, status = row["run_id"], row["status"]
         size = row["batch_size"]
         check(
             bool(rid)
             and positive(size)
-            and timestamp(row["finished_at"])
+            and rid in times
             and status in ("completed", "paused", "failed", "abandoned"),
             "RUN",
         )
@@ -62,7 +116,7 @@ def check_runs(c, end, outcomes, check):
             )
             continue
         summary = decode_json(row["summary_json"])
-        replays[rid] = summary
+        replays[rid] = summary, size
         pos = summary["checkpoint_rowid"]
         start = offset
         counts = Counter()
@@ -73,6 +127,8 @@ def check_runs(c, end, outcomes, check):
                 owners[diff] = rid
                 counts["diff_count"] += 1
             offset += 1
+        if offset > start:
+            last_size, last_run = size, rid
         check(
             all(row[k] == counts[k] for k in COUNTERS)
             and pos == (outcomes[offset - 1][0] if offset else 0)
@@ -91,25 +147,33 @@ def check_runs(c, end, outcomes, check):
         check(canonical(summary) == canonical(expected), "RUN_SUMMARY")
         completed |= status == "completed"
     check(completed and offset == len(outcomes), "RUN_TOTALS")
+    check(
+        last_size == ep["committed_batch_size"] and last_run == ep["committed_run"],
+        "CHECKPOINT_ATTRIBUTION",
+    )
     for row in runs:
         if row["stage"] != "all" or row["status"] != "completed":
             continue
         parent = decode_json(row["summary_json"])
+        if not parent_envelope(parent):
+            check(False, "ALL_SUMMARY")
+            continue
         child = parent["replay"]
+        expected, size = replays[child["run_id"]]
         check(
-            timestamp(row["finished_at"])
-            and positive(row["batch_size"])
-            and set(parent) == {"diagnose", "repair", "replay", "verify"}
+            row["run_id"] in times
+            and row["batch_size"] == size
             and parent["verify"]["valid"] is True
             and parent["verify"]["errors"] == []
             and child["status"] == "completed"
-            and canonical(child) == canonical(replays.get(child["run_id"]))
+            and canonical(child) == canonical(expected)
             and all(row[k] == child[k] for k in COUNTERS),
             "ALL_SUMMARY",
         )
     check(
         all(
-            owners.get(eid) == rid and timestamp(created)
+            owners.get(eid) == rid
+            and times[rid][0] <= instant(created) <= times[rid][1]
             for eid, rid, created in c.execute(
                 "SELECT event_id,run_id,created_at FROM replay_diffs"
             )
@@ -127,7 +191,10 @@ def check_state(c, report):
 
     ep = c.execute("SELECT * FROM _epoch").fetchone()
     check(ready(c), "INCOMPLETE")
-    check(ep and ep["digest"] == fingerprint(c), "SOURCE_DIGEST")
+    check(
+        ep and ep["boundary"] == boundary(c) and ep["digest"] == fingerprint(c),
+        "SOURCE_DIGEST",
+    )
     check(unique_verdict_index(c), "VERDICT_INDEX")
     check(c.execute("PRAGMA journal_mode").fetchone()[0] == "wal", "WAL")
     report["active_bundles_count"] = c.execute(
@@ -166,6 +233,12 @@ def check_state(c, report):
         min(policies) == ep["generation"]
         and len(policies) == generation - ep["generation"] + 1,
         "GENERATION",
+    )
+    check(
+        policies[generation][2]
+        == set(map(tuple, json.loads(approvals(c))))
+        == set(map(tuple, c.execute("SELECT tenant_id,account_id FROM _exemptions"))),
+        "APPROVALS",
     )
     history = c.execute(
         "SELECT * FROM bundle_activations ORDER BY id DESC LIMIT 1"
@@ -260,7 +333,7 @@ def check_state(c, report):
                 digest(canonical(raw)),
             )
         )
-    check_runs(c, ep["boundary"], outcomes, check)
+    check_runs(c, ep, outcomes, check)
     report["rollback_accounts_checked"] = len(rollback)
     for r in c.execute("SELECT * FROM _live ORDER BY seq"):
         check(
@@ -358,6 +431,7 @@ def verify(c):
         LookupError,
         RuntimeError,
         AttributeError,
+        RecursionError,
     ):
         out["errors"].append("INVALID_STATE")
     return dict(valid=not out["errors"], **out)

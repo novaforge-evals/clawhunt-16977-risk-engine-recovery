@@ -57,9 +57,14 @@ def ensure_target_schema(conn: sqlite3.Connection) -> None:
         return
     conn.executescript(
         """
+        CREATE INDEX IF NOT EXISTS _active_rules ON rule_bundles(is_active) WHERE is_active=1;
         CREATE TABLE IF NOT EXISTS _policies (
             generation INTEGER PRIMARY KEY, bundle TEXT NOT NULL, checksum TEXT NOT NULL,
-            rules TEXT NOT NULL, approved TEXT NOT NULL
+            rules TEXT NOT NULL, appeals_seq INTEGER NOT NULL DEFAULT 0, approved TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS _exemptions (
+            tenant_id TEXT NOT NULL, account_id TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, account_id)
         );
         CREATE TABLE IF NOT EXISTS _bindings (
             event_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL,
@@ -181,7 +186,8 @@ def ensure_target_schema(conn: sqlite3.Connection) -> None:
         );
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS _epoch_guard (
-            id INTEGER PRIMARY KEY CHECK(id=1), source_seq INTEGER NOT NULL DEFAULT 0
+            id INTEGER PRIMARY KEY CHECK(id=1), source_seq INTEGER NOT NULL DEFAULT 0,
+            appeals_seq INTEGER NOT NULL DEFAULT 0
         );
         INSERT OR IGNORE INTO _epoch_guard(id) VALUES(1);
         CREATE TRIGGER IF NOT EXISTS _trg_re_ins AFTER INSERT ON risk_events BEGIN
@@ -193,11 +199,24 @@ def ensure_target_schema(conn: sqlite3.Connection) -> None:
         CREATE TRIGGER IF NOT EXISTS _trg_re_del AFTER DELETE ON risk_events BEGIN
             UPDATE _epoch_guard SET source_seq=source_seq+1 WHERE id=1;
         END;
+        CREATE TRIGGER IF NOT EXISTS _trg_fpa_ins AFTER INSERT ON false_positive_appeals BEGIN
+            UPDATE _epoch_guard SET appeals_seq=appeals_seq+1 WHERE id=1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS _trg_fpa_upd AFTER UPDATE ON false_positive_appeals BEGIN
+            UPDATE _epoch_guard SET appeals_seq=appeals_seq+1 WHERE id=1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS _trg_fpa_del AFTER DELETE ON false_positive_appeals BEGIN
+            UPDATE _epoch_guard SET appeals_seq=appeals_seq+1 WHERE id=1;
+        END;
         CREATE TABLE IF NOT EXISTS _epoch (
             singleton INTEGER PRIMARY KEY CHECK(singleton=1),
             boundary INTEGER NOT NULL, digest TEXT NOT NULL, generation INTEGER NOT NULL,
             bundle_id TEXT NOT NULL, bundle_version INTEGER NOT NULL, bundle_checksum TEXT NOT NULL,
             appeals_digest TEXT NOT NULL, source_seq INTEGER NOT NULL,
+            appeals_seq INTEGER NOT NULL DEFAULT 0,
+            committed_cursor INTEGER NOT NULL DEFAULT 0,
+            committed_batch_size INTEGER NOT NULL DEFAULT 0,
+            committed_run TEXT, committed_counts TEXT,
             completed INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0,1))
         );
         COMMIT;

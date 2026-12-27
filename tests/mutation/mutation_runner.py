@@ -106,8 +106,9 @@ MUTANTS = [
     ),
     (
         R,
-        "pos = cursor(c)",
-        "pos = 0 if resume and not stats['batches_run'] else cursor(c)",
+        # Mutate the actual read after the persisted cursor integrity check.
+        "(pos, end, size),",
+        "(0 if resume and not stats['batches_run'] else pos, end, size),",
         20,
         "Re-read first batch on resume",
     ),

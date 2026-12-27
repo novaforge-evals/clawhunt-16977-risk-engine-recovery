@@ -2,7 +2,6 @@
 
 import argparse
 import fcntl
-import hashlib
 import json
 import sqlite3
 import uuid
@@ -20,19 +19,24 @@ from .evaluator import (
     LIMIT,
     activate,
     appeals_digest,
+    approvals,
     boundary,
     canonical,
     check_epoch,
+    check_source,
     clear_cache,
+    committed_counts,
     count_stale_cache,
     current,
     evaluate,
+    fingerprint,
+    guard,
     normalize,
     parse_rules,
     positive,
     ready as ready,
     reject,
-    source_seq,
+    valid_checkpoint,
 )
 from .redaction import redact_value
 
@@ -76,13 +80,6 @@ def diagnose(c):
     )
 
 
-def fingerprint(c):
-    h = hashlib.sha256()
-    for r in c.execute("SELECT * FROM risk_events ORDER BY id"):
-        h.update(canonical(tuple(r)).encode())
-    return h.hexdigest()
-
-
 def cursor(c):
     row = c.execute(
         "SELECT last_event_id_rowid FROM recovery_checkpoints WHERE checkpoint_key='replay_cursor'"
@@ -112,7 +109,15 @@ def repair(c):
             activate(c, target, None, "recovery_cli", "BASELINE")
             gen = get_current_generation(c)
         else:
+            check_source(c, epoch)
             target, gen = current(c)
+            if (
+                approvals(c)
+                != c.execute(
+                    "SELECT approved FROM _policies WHERE generation=?", (gen,)
+                ).fetchone()[0]
+            ):
+                raise RuntimeError("POLICY_MISMATCH")
             clear_cache(c, gen)
         if baseline:
             c.execute("""CREATE TABLE _legacy_verdicts_snapshot AS SELECT event_id,decision,reason_code,bundle_id
@@ -123,10 +128,11 @@ def repair(c):
             c.execute("DELETE FROM verdicts")
             c.execute("DELETE FROM idempotency_keys")
             c.execute("CREATE UNIQUE INDEX unique_verdict ON verdicts(event_id)")
+            revision = guard(c)
             c.execute(
                 """INSERT INTO _epoch(singleton,boundary,digest,generation,bundle_id,
-                    bundle_version,bundle_checksum,appeals_digest,source_seq,completed)
-                VALUES(1,?,?,?,?,?,?,?,?,0)""",
+                    bundle_version,bundle_checksum,appeals_digest,source_seq,appeals_seq,completed)
+                VALUES(1,?,?,?,?,?,?,?,?,?,0)""",
                 (
                     boundary(c),
                     fingerprint(c),
@@ -135,7 +141,8 @@ def repair(c):
                     target["version"],
                     target["checksum_sha256"],
                     appeals_digest(c),
-                    source_seq(c),
+                    revision["source_seq"],
+                    revision["appeals_seq"],
                 ),
             )
         return {
@@ -243,11 +250,17 @@ def replay(c, size, resume, limit, parent, out):
     while stats["status"] == "running":
         with transaction(c):
             ep = c.execute("SELECT * FROM _epoch").fetchone()
-            bundle, gen = check_epoch(c, ep)
+            completed_epoch = bool(ep and ep["completed"] == 1)
+            bundle, gen = check_epoch(c, ep, online=completed_epoch)
             rules = parse_rules(bundle)
             end = ep["boundary"]
             pos = cursor(c)
-            if pos > end or (ep["completed"] and pos != end):
+            if (
+                pos != ep["committed_cursor"]
+                or not 0 <= pos <= end
+                or (completed_epoch and pos != end)
+                or not valid_checkpoint(c, ep)
+            ):
                 raise RuntimeError("INVALID_CURSOR")
             if pos < end and limit != 0:
                 for r in c.execute(
@@ -258,7 +271,7 @@ def replay(c, size, resume, limit, parent, out):
                     pos = r["id"]
                 stats["batches_run"] += 1
             if (
-                pos != cursor(c)
+                pos != ep["committed_cursor"]
                 or not c.execute(
                     "SELECT 1 FROM recovery_checkpoints WHERE checkpoint_key='replay_cursor'"
                 ).fetchone()
@@ -270,10 +283,15 @@ def replay(c, size, resume, limit, parent, out):
                     WHERE last_event_id_rowid<excluded.last_event_id_rowid""",
                     (pos, size, utc_now()),
                 )
-            # Include changes made by triggers fired within this transaction.
-            check_epoch(c, ep)
-            if pos == end:
+            if pos != ep["committed_cursor"]:
+                c.execute(
+                    """UPDATE _epoch SET committed_cursor=?, committed_batch_size=?,
+                       committed_run=?, committed_counts=?, completed=?""",
+                    (pos, size, rid, committed_counts(stats), int(pos == end)),
+                )
+            elif not completed_epoch and pos == end:  # Empty input.
                 c.execute("UPDATE _epoch SET completed=1")
+            if pos == end:
                 stats["status"] = "completed"
             elif stats["batches_run"] == limit:
                 stats["status"] = "paused"
@@ -281,6 +299,8 @@ def replay(c, size, resume, limit, parent, out):
             save(c, rid, stats["status"], stats, stats)
             if parent:
                 save(c, parent, "running", stats, {**out, "replay": stats})
+            # Include trigger side effects from every write, even the summaries.
+            check_epoch(c, ep, online=completed_epoch)
     return stats
 
 

@@ -24,6 +24,7 @@ from ..evaluator import (
     normalize,
     parse_rules,
     ready,
+    recovery_ready,
     reject,
 )
 from ..recovery import diagnose, options, run
@@ -69,9 +70,9 @@ def database(read=False, timeout=2):
 
 
 @contextmanager
-def online(event=None):
+def online():
     with database() as c, transaction(c):
-        if not ready(c, refresh=event):
+        if not recovery_ready(c):
             raise HTTPException(409, "RECOVERY_REQUIRED")
         yield c, *current(c)
 
@@ -151,7 +152,7 @@ def invalid(c, body, reason):
 def evaluate_request(request: Request, raw: bytes = Depends(content)):
     body = decode(raw)
     event, reason = normalize(body)
-    with online(event) as (c, bundle, gen):
+    with online() as (c, bundle, gen):
         if reason:
             return invalid(c, body, reason)
         key = request.headers.get("Idempotency-Key", "").strip()
@@ -274,6 +275,13 @@ def resolve(appeal_id: str, raw: bytes = Depends(content)):
         )
         if action == "approve":
             gen = advance(c, bundle, "APPEAL_APPROVED")
+        else:
+            # Rejection advances the appeal revision, not the exemption set or generation.
+            c.execute(
+                "UPDATE _policies SET appeals_seq=appeals_seq+1 WHERE generation=?",
+                (gen,),
+            )
+            current(c)
         audit(
             c,
             "APPEAL_RESOLVED",

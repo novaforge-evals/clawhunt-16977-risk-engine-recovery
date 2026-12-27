@@ -9,7 +9,7 @@
       "n_total_trials": 1,
       "errored_trials": 0,
       "mounted_probe": "Mounted-path probe: {\"uid\": 999, \"workspace\": true, \"data\": true, \"wal\": true, \"reward_writable\": false} verifier uid: 0 initial reward: 0.0",
-      "pytest_summary": "32 errors in 0.83s"
+      "pytest_summary": "32 errors in 0.61s"
     },
     "oracle_run1": {
       "agent": "oracle",
@@ -17,7 +17,7 @@
       "n_total_trials": 1,
       "errored_trials": 0,
       "mounted_probe": "Mounted-path probe: {\"uid\": 999, \"workspace\": true, \"data\": true, \"wal\": true, \"reward_writable\": false} verifier uid: 0 initial reward: 0.0",
-      "pytest_summary": "32 passed in 23.67s"
+      "pytest_summary": "32 passed in 21.46s"
     }
   }
 }

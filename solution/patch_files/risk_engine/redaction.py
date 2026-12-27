@@ -38,7 +38,16 @@ def decode_json(text):
 
 def key_mask(key):
     key = key.strip()
-    if key.startswith(("{", "[", '"')):
+    for _ in range(8):
+        if not key.startswith('"'):
+            break
+        try:
+            key = decode_json(key).strip()
+        except (ValueError, RecursionError):
+            return None
+    if key.startswith('"'):
+        return "[REDACTED]"
+    if key.startswith(("{", "[")):
         return None
     if key.lower() in _KEYS:
         return _KEYS[key.lower()]

@@ -1,6 +1,6 @@
 {
-  "started_at_utc": "2026-12-27T04:24:58.618891+00:00",
-  "finished_at_utc": "2026-12-27T04:25:40.101397+00:00",
+  "started_at_utc": "2026-12-27T04:45:10.679387+00:00",
+  "finished_at_utc": "2026-12-27T04:45:53.567623+00:00",
   "baseline_passed": 32,
   "total_mutants": 24,
   "killed": 24,
@@ -23,7 +23,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 840,
+          "line": 890,
           "detail": "assert [(4, 1770000011)] == [(4, 1770000016)]\n  \n  At index 0 diff: (4, 1770000011) != (4, 1770000016)\n  Use -v to get more diff"
         }
       ]
@@ -43,7 +43,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 837,
+          "line": 887,
           "detail": "assert (1, 80000) == (2, 160000)\n  \n  At index 0 diff: 1 != 2\n  Use -v to get more diff"
         }
       ]
@@ -64,7 +64,7 @@
           "exception": "AssertionError",
           "assertion": true,
           "line": 220,
-          "detail": "('/api/v1/evaluate', 200, '{\"event_id\":\"live\",\"tenant_id\":\"east\",\"account_id\":\"free\",\"bundle_id\":\"RB-035\",\"decision\":\"...nt\":1,\"window_amount_cents\":100.5,\"decided_at\":\"2026-12-27T04:25:16Z\",\"cache_generation\":1,\"idempotent_replay\":false}')\nassert 200 == 422"
+          "detail": "('/api/v1/evaluate', 200, '{\"event_id\":\"live\",\"tenant_id\":\"east\",\"account_id\":\"free\",\"bundle_id\":\"RB-035\",\"decision\":\"...nt\":1,\"window_amount_cents\":100.5,\"decided_at\":\"2026-12-27T04:45:29Z\",\"cache_generation\":1,\"idempotent_replay\":false}')\nassert 200 == 422"
         }
       ]
     },
@@ -83,7 +83,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 882,
+          "line": 932,
           "detail": "assert 'VELOCITY_AMOUNT' == 'BLOCKED_COUNTRY'\n  \n  - BLOCKED_COUNTRY\n  + VELOCITY_AMOUNT"
         }
       ]
@@ -123,7 +123,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 1016,
+          "line": 1066,
           "detail": "assert [('RB-035', '...6', 'active')] == [('RB-036', 'active')]\n  \n  At index 0 diff: ('RB-035', 'active') != ('RB-036', 'active')\n  Left contains one more item: ('RB-036', 'active')\n  Use -v to get more diff"
         }
       ]
@@ -143,7 +143,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 1100,
+          "line": 1190,
           "detail": "assert (0, 'ALLOW') == (1, 'ALLOW')\n  \n  At index 0 diff: 0 != 1\n  Use -v to get more diff"
         }
       ]
@@ -163,8 +163,8 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 220,
-          "detail": "('/api/v1/evaluate', 409, '{\"detail\":\"RECOVERY_REQUIRED\"}')\nassert 409 == 200"
+          "line": 1122,
+          "detail": "assert ('degraded' == 'degraded'\n  \n    degraded and 40 == 2)"
         }
       ]
     },
@@ -183,7 +183,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 816,
+          "line": 866,
           "detail": "assert 'CLEAN' == 'VELOCITY_AMOUNT'\n  \n  - VELOCITY_AMOUNT\n  + CLEAN"
         }
       ]
@@ -203,7 +203,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 818,
+          "line": 868,
           "detail": "assert 'CLEAN' == 'VELOCITY_COUNT'\n  \n  - VELOCITY_COUNT\n  + CLEAN"
         }
       ]
@@ -223,7 +223,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 542,
+          "line": 553,
           "detail": "monotonic_buckets\nassert [('tenant_alp...6709150), ...] == [('tenant_alp...6709150), ...]\n  \n  At index 0 diff: ('tenant_alpha', 'ACC-0001', 1766708200, 2, 23526, 1766708200) != ('tenant_alpha', 'ACC-0001', 1766708200, 1, 23526, 1766708200)\n  Use -v to get more diff"
         }
       ]
@@ -243,7 +243,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 916,
+          "line": 966,
           "detail": "assert {'cache_gener..._cleared': 18} == {'chosen_bund...eneration': 1}\n  \n  Omitting 3 identical items, use -vv to show\n  Differing items:\n  {'chosen_bundle_id': 'RB-034'} != {'chosen_bundle_id': 'RB-035'}\n  Use -v to get more diff"
         }
       ]
@@ -263,7 +263,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 922,
+          "line": 972,
           "detail": "assert 0 == 18\n"
         }
       ]
@@ -273,8 +273,8 @@
       "file": "recovery.py",
       "description": "Re-read first batch on resume",
       "targeted_test": "test_outputs.py::test_20_resumable_replay_matches_full_replay",
-      "removed": "pos = cursor(c)",
-      "added": "pos = 0 if resume and not stats['batches_run'] else cursor(c)",
+      "removed": "(pos, end, size),",
+      "added": "(0 if resume and not stats['batches_run'] else pos, end, size),",
       "status": "KILLED",
       "failures": [
         {
@@ -283,7 +283,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 1206,
+          "line": 1293,
           "detail": "assert ('paused', 250, 0, 250) == ('paused', 750, 250, 0)\n  \n  At index 1 diff: 250 != 750\n  Use -v to get more diff"
         }
       ]
@@ -303,7 +303,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 1352,
+          "line": 1439,
           "detail": "assert [] == [(2776, 'EVT-...a6b4bd'), ...]\n  \n  Right contains 25 more items, first extra item: (2776, 'EVT-BAD-001', 'tenant_alpha', 'INVALID_JSON', '3d2318f6e39bd685a9903ca2b990611d97abb7831aad714f63b38cc4be0b0dc4')\n  Use -v to get more diff"
         }
       ]
@@ -323,7 +323,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 1148,
+          "line": 1238,
           "detail": "assert {'Phone': '[R..._TOKEN]', ...} == {'secret': '[...TOKEN]'], ...}\n  \n  Omitting 4 identical items, use -vv to show\n  Differing items:\n  {'ok': ['keep', '[REDACTED_PHONE]', '[REDACTED_CARD]X [REDACTED_CARD]x [REDACTED_CARD] [REDACTED_CARD] [REDACTED_PHONE] [REDACTED_EMAIL] [REDACTED_TOKEN] [RED"
         }
       ]
@@ -343,7 +343,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 1441,
+          "line": 1536,
           "detail": "assert {'Phone': '[R..._TOKEN]', ...} == {'secret': '[...TOKEN]'], ...}\n  \n  Omitting 4 identical items, use -vv to show\n  Differing items:\n  {'ok': ['keep', 13912345678, '[REDACTED_ID] [REDACTED_ID] [REDACTED_ID] [REDACTED_CARD] 13912345678 [REDACTED_EMAIL] [REDACTED_TOKEN] [REDACTED_TOKEN]']} != {"
         }
       ]
@@ -363,7 +363,7 @@
           "status": "failed",
           "exception": "AssertionError",
           "assertion": true,
-          "line": 1505,
+          "line": 1602,
           "detail": "assert [{'event_id':...W', ...}, ...] == [{'event_id':...W', ...}, ...]\n  \n  At index 848 diff: {'event_id': '=text,\"quoted\"\\nmore0', 'tenant_id': '=text,\"quoted\"\\nmore0', 'account_id': '=text,\"quoted\"\\nmore0', 'legacy_decision': '=text,\"quoted\"\\nmore0', 'legacy_reason_code': '=text,\"quoted\"\\nmore0 "
         }
       ]
@@ -384,7 +384,7 @@
           "exception": "AssertionError",
           "assertion": true,
           "line": 220,
-          "detail": "('/api/v1/evaluate', 200, '{\"event_id\":\"other\",\"tenant_id\":\"east\",\"account_id\":\"free\",\"bundle_id\":\"RB-036\",\"decision\":..._count\":2,\"window_amount_cents\":2,\"decided_at\":\"2026-12-27T04:25:34Z\",\"cache_generation\":2,\"idempotent_replay\":false}')\nassert 200 == 409"
+          "detail": "('/api/v1/evaluate', 200, '{\"event_id\":\"other\",\"tenant_id\":\"east\",\"account_id\":\"free\",\"bundle_id\":\"RB-036\",\"decision\":..._count\":2,\"window_amount_cents\":2,\"decided_at\":\"2026-12-27T04:45:47Z\",\"cache_generation\":2,\"idempotent_replay\":false}')\nassert 200 == 409"
         }
       ]
     },
