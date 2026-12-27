@@ -1,0 +1,23 @@
+{
+  "harbor_version": "0.31.0",
+  "schema_version": "1.4",
+  "network_mode": "no-network",
+  "runs": {
+    "nop_run1": {
+      "agent": "nop",
+      "reward": 0.0,
+      "n_total_trials": 1,
+      "errored_trials": 0,
+      "mounted_probe": "Mounted-path probe: {\"uid\": 999, \"workspace\": true, \"data\": true, \"wal\": true, \"reward_writable\": false} verifier uid: 0 initial reward: 0.0",
+      "pytest_summary": "32 errors in 1.22s"
+    },
+    "oracle_run1": {
+      "agent": "oracle",
+      "reward": 1.0,
+      "n_total_trials": 1,
+      "errored_trials": 0,
+      "mounted_probe": "Mounted-path probe: {\"uid\": 999, \"workspace\": true, \"data\": true, \"wal\": true, \"reward_writable\": false} verifier uid: 0 initial reward: 0.0",
+      "pytest_summary": "32 passed in 13.93s"
+    }
+  }
+}

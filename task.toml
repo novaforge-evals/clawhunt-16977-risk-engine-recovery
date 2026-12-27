@@ -1,0 +1,46 @@
+schema_version = "1.4"
+
+[task]
+name = "novaforgestudio/clawhunt-16977"
+version = "1.0.0"
+
+[metadata]
+task_id = "clawhunt-16977-risk-engine-incident-recovery"
+title = "Real-Time Risk Rule Engine Compound Production Incident Diagnosis & Recovery"
+domain = "risk-anti-fraud"
+task_type = "incident-diagnosis-and-recovery"
+difficulty = "expert"
+author = "NovaForgeStudio"
+license = "Apache-2.0"
+ai_training_allowed = true
+synthetic_data_only = true
+tags = [
+  "risk-control",
+  "anti-fraud",
+  "incident-recovery",
+  "clock-rollback",
+  "monotonic-buckets",
+  "atomic-rule-activation",
+  "cache-generation",
+  "idempotent-replay",
+  "resumable-checkpoint",
+  "quarantine-isolation",
+  "pii-redaction",
+  "fastapi",
+  "sqlite-wal",
+]
+
+[agent]
+user = "app"
+timeout_sec = 3600.0
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "no-network"
+
+[verifier]
+user = "root"
+timeout_sec = 300.0

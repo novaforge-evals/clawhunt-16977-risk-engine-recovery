@@ -1,0 +1,27 @@
+[repro] Started at 2026-12-27T03:32:21Z
+[repro] Deterministic seed SHA-256 MATCH: bc4ea32475c68feca04198d4a473ae3c7043bfebb71564c4ced6279efb3289f1
+[repro] Seed manifest tables: {"risk_events": 2800, "sliding_counters": 380, "rule_bundles": 36, "cache_entries": 88, "verdicts": 2775, "false_positive_appeals": 95}
+[repro] Static inventory and legacy workspace sync passed.
+{
+  "passed": true,
+  "files_scanned": 75,
+  "issue_hits": 0,
+  "issues": [],
+  "license": "Apache-2.0",
+  "packages": 23,
+  "environment": {
+    ".dockerignore": "ceb3533bb62c973a5d7ed1f6aad9a69c9bac96201bd8acd8e40eb3a67ddb2719",
+    "Dockerfile": "63e57ee8b4d3246c29ecf4ec70ac55bf0441fa73ffad6b2a71b1c9d385ef4177",
+    "requirements.lock": "9fb0c90f16c7dfa0a387f207c49f19f7bebe1b02669e50f0d8c4e80a0718699b",
+    "seed_data.py": "1db511c0b497d2c91a106ee67ce3dc12d2f3047f6245b851a7866e7a0d7a99be",
+    "workspace/risk_engine/__init__.py": "35e66f7715e0fd9076b0ff2f0aa8dad7b427b85ca34d85e81f52b13186ee1a7f",
+    "workspace/risk_engine/app/__init__.py": "4cc61ac184430f9c6f35bad6c72da2bf6233ca2b8ccd1215101c875391f53fb4",
+    "workspace/risk_engine/app/main.py": "e8cacd810e32fe56600d4b5da1cbcceb81bc428f2a1c681b498968d5662e3ae2",
+    "workspace/risk_engine/db.py": "36d57e2d752e02e23db9c3caffcde658d2e93e57c78043395bea9231cb250544",
+    "workspace/risk_engine/evaluator.py": "55faa9f2776a0fa977250bd06ecf09c8223af28683165a141a816c0329ce89f8",
+    "workspace/risk_engine/redaction.py": "2ed5d2f80958c0d77d6ff689b386ec76f46ca2ec07ebece4d8e99b56f4c55643",
+    "workspace/risk_engine/replay.py": "ca3ef6da5e9f6299c9a3bbec22fa984e58108787d45e97797bdefd0f371f58dc"
+  }
+}
+[repro] Harbor 0.31.0 task model + selected test payload: ['app_worker.py', 'grade.py', 'nodeids.v1', 'suite.v1.json', 'test.sh', 'test_outputs.py', 'verifier.sh']
+[repro] Legacy TestClient startup passed; no image build, pull or Harbor trial performed.

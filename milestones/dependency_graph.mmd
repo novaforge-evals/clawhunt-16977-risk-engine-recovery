@@ -1,0 +1,11 @@
+flowchart TD
+    S0[S0: Seeded Incident DB] --> M1[M1: Diagnosis and 14-Table Schema]
+    M1 --> B1[B1: Rule Bundle Reconciliation]
+    M1 --> C1[C1: Cache Generation Bootstrap]
+    B1 --> M2[M2: Split-Brain and Stale Cache Repaired]
+    C1 --> M2
+    M2 --> R1[R1: Quarantine and Dedup Replay]
+    R1 --> M3[M3: Monotonic Buckets and Replay Diffs]
+    M3 --> M4[M4: Hardened FastAPI and PII Redaction]
+    M4 --> M5[M5: Conservation and Random-Seed Verify]
+    M3 --> M5

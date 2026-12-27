@@ -1,0 +1,105 @@
+{
+  "checked_at_utc": "2026-12-27T03:15:45.795979+00:00",
+  "checks": [
+    {
+      "id": "oracle",
+      "verified": true,
+      "rc": 0,
+      "reward": "1.0",
+      "report": {
+        "started_at_utc": "2026-12-27T03:15:18.552050+00:00",
+        "finished_at_utc": "2026-12-27T03:15:30.536630+00:00",
+        "exit_code": 0,
+        "reward": 1.0,
+        "passed_tests": 32,
+        "failed_tests": 0,
+        "error_tests": 0,
+        "skipped_tests": 0,
+        "status": "PASSED"
+      }
+    },
+    {
+      "id": "AC01",
+      "verified": true,
+      "rc": 1,
+      "reward": "0.0",
+      "report": {
+        "started_at_utc": "2026-12-27T03:15:30.813602+00:00",
+        "finished_at_utc": "2026-12-27T03:15:32.039397+00:00",
+        "exit_code": 1,
+        "reward": 0.0,
+        "passed_tests": 0,
+        "failed_tests": 8,
+        "error_tests": 24,
+        "skipped_tests": 0,
+        "status": "FAILED"
+      },
+      "legacy_startup": true
+    },
+    {
+      "id": "AC02",
+      "verified": true,
+      "rc": 1,
+      "reward": "0.0",
+      "report": {
+        "started_at_utc": "2026-12-27T03:15:32.105974+00:00",
+        "finished_at_utc": "2026-12-27T03:15:33.374365+00:00",
+        "exit_code": 1,
+        "reward": 0.0,
+        "passed_tests": 0,
+        "failed_tests": 8,
+        "error_tests": 24,
+        "skipped_tests": 0,
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "AC03",
+      "verified": true,
+      "rc": 1,
+      "reward": "0.0",
+      "report": {
+        "started_at_utc": "2026-12-27T03:15:33.438968+00:00",
+        "finished_at_utc": "2026-12-27T03:15:34.710430+00:00",
+        "exit_code": 1,
+        "reward": 0.0,
+        "passed_tests": 0,
+        "failed_tests": 8,
+        "error_tests": 24,
+        "skipped_tests": 0,
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "AC04",
+      "verified": true,
+      "rc": 1,
+      "reward": "0.0",
+      "report": {
+        "started_at_utc": "2026-12-27T03:15:34.773739+00:00",
+        "finished_at_utc": "2026-12-27T03:15:45.691013+00:00",
+        "exit_code": 1,
+        "reward": 0.0,
+        "passed_tests": 28,
+        "failed_tests": 4,
+        "error_tests": 0,
+        "skipped_tests": 0,
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "AC05",
+      "verified": true,
+      "rc": 1,
+      "reward": "0.0",
+      "report": {}
+    }
+  ],
+  "all_verified": false,
+  "local_only": true,
+  "deferred": [
+    "AC06"
+  ],
+  "total_checks": 6,
+  "verified_count": 6
+}

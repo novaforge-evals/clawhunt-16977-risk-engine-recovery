@@ -1,0 +1,114 @@
+{
+  "checked_at_utc": "2026-12-27T03:20:17.790265+00:00",
+  "checks": [
+    {
+      "id": "oracle",
+      "verified": true,
+      "rc": 0,
+      "reward": "1.0",
+      "report": {
+        "started_at_utc": "2026-12-27T03:19:52.249054+00:00",
+        "finished_at_utc": "2026-12-27T03:20:00.990633+00:00",
+        "exit_code": 0,
+        "reward": 1.0,
+        "passed_tests": 32,
+        "failed_tests": 0,
+        "error_tests": 0,
+        "skipped_tests": 0,
+        "status": "PASSED"
+      }
+    },
+    {
+      "id": "AC01",
+      "verified": true,
+      "rc": 1,
+      "reward": "0.0",
+      "report": {
+        "started_at_utc": "2026-12-27T03:20:01.428742+00:00",
+        "finished_at_utc": "2026-12-27T03:20:02.907368+00:00",
+        "exit_code": 1,
+        "reward": 0.0,
+        "passed_tests": 0,
+        "failed_tests": 8,
+        "error_tests": 24,
+        "skipped_tests": 0,
+        "status": "FAILED"
+      },
+      "legacy_startup": true
+    },
+    {
+      "id": "AC02",
+      "verified": true,
+      "rc": 1,
+      "reward": "0.0",
+      "report": {
+        "started_at_utc": "2026-12-27T03:20:03.027736+00:00",
+        "finished_at_utc": "2026-12-27T03:20:04.488866+00:00",
+        "exit_code": 1,
+        "reward": 0.0,
+        "passed_tests": 0,
+        "failed_tests": 8,
+        "error_tests": 24,
+        "skipped_tests": 0,
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "AC03",
+      "verified": true,
+      "rc": 1,
+      "reward": "0.0",
+      "report": {
+        "started_at_utc": "2026-12-27T03:20:04.656353+00:00",
+        "finished_at_utc": "2026-12-27T03:20:06.172005+00:00",
+        "exit_code": 1,
+        "reward": 0.0,
+        "passed_tests": 0,
+        "failed_tests": 8,
+        "error_tests": 24,
+        "skipped_tests": 0,
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "AC04",
+      "verified": true,
+      "rc": 1,
+      "reward": "0.0",
+      "report": {
+        "started_at_utc": "2026-12-27T03:20:06.268640+00:00",
+        "finished_at_utc": "2026-12-27T03:20:16.912435+00:00",
+        "exit_code": 1,
+        "reward": 0.0,
+        "passed_tests": 28,
+        "failed_tests": 4,
+        "error_tests": 0,
+        "skipped_tests": 0,
+        "status": "FAILED"
+      }
+    },
+    {
+      "id": "AC05",
+      "verified": true,
+      "rc": 1,
+      "reward": "0.0",
+      "report": {}
+    },
+    {
+      "id": "AC06",
+      "verified": true,
+      "history_clean": true,
+      "rc": 0,
+      "probe": {
+        "uid": 999,
+        "pyc": 0,
+        "seed": "bc4ea32475c68feca04198d4a473ae3c7043bfebb71564c4ced6279efb3289f1"
+      }
+    }
+  ],
+  "all_verified": true,
+  "local_only": false,
+  "deferred": [],
+  "total_checks": 7,
+  "verified_count": 7
+}

@@ -1,0 +1,77 @@
+{
+  "valid": true,
+  "node_count": 9,
+  "edge_count": 10,
+  "dag_nodes": [
+    "B1",
+    "C1",
+    "M1",
+    "M2",
+    "M3",
+    "M4",
+    "M5",
+    "R1",
+    "S0"
+  ],
+  "topological_order": [
+    "S0",
+    "M1",
+    "B1",
+    "C1",
+    "M2",
+    "R1",
+    "M3",
+    "M4",
+    "M5"
+  ],
+  "edges": [
+    [
+      "S0",
+      "M1"
+    ],
+    [
+      "M1",
+      "B1"
+    ],
+    [
+      "M1",
+      "C1"
+    ],
+    [
+      "B1",
+      "M2"
+    ],
+    [
+      "C1",
+      "M2"
+    ],
+    [
+      "M2",
+      "R1"
+    ],
+    [
+      "R1",
+      "M3"
+    ],
+    [
+      "M3",
+      "M4"
+    ],
+    [
+      "M4",
+      "M5"
+    ],
+    [
+      "M3",
+      "M5"
+    ]
+  ],
+  "checkpoints": [
+    "check_m1.py",
+    "check_m2.py",
+    "check_m3.py",
+    "check_m4.py",
+    "check_m5.py"
+  ],
+  "metric_records": 5
+}

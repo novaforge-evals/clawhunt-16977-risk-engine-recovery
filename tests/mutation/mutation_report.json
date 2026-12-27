@@ -1,0 +1,492 @@
+{
+  "started_at_utc": "2026-12-27T03:14:56.089170+00:00",
+  "finished_at_utc": "2026-12-27T03:15:34.321506+00:00",
+  "baseline_passed": 32,
+  "total_mutants": 24,
+  "killed": 24,
+  "invalid": 0,
+  "survived": 0,
+  "kill_rate": 1.0,
+  "results": [
+    {
+      "id": "M01",
+      "file": "evaluator.py",
+      "description": "Decrease maximum on late arrival",
+      "targeted_test": "test_outputs.py::test_07_live_clock_rollback_does_not_reset_bucket",
+      "removed": "max_event_ts=max(max_event_ts,excluded.max_event_ts)",
+      "added": "max_event_ts=excluded.max_event_ts",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_07_live_clock_rollback_does_not_reset_bucket",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 733,
+          "detail": "assert [(4, 1770000011)] == [(4, 1770000016)]\n  \n  At index 0 diff: (4, 1770000011) != (4, 1770000016)\n  Use -v to get more diff"
+        }
+      ]
+    },
+    {
+      "id": "M02",
+      "file": "evaluator.py",
+      "description": "Use only the lower boundary bucket instead of the six-bucket window",
+      "targeted_test": "test_outputs.py::test_07_live_clock_rollback_does_not_reset_bucket",
+      "removed": "bucket_start BETWEEN ? AND ?",
+      "added": "bucket_start = ? AND ? IS NOT NULL",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_07_live_clock_rollback_does_not_reset_bucket",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 730,
+          "detail": "assert (1, 80000) == (2, 160000)\n  \n  At index 0 diff: 1 != 2\n  Use -v to get more diff"
+        }
+      ]
+    },
+    {
+      "id": "M03",
+      "file": "evaluator.py",
+      "description": "Accept floats and booleans as cents",
+      "targeted_test": "test_outputs.py::test_09_reject_float_and_bool_amount_cents",
+      "removed": "type(amount) is not int",
+      "added": "not isinstance(amount,(float,int))",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_09_reject_float_and_bool_amount_cents",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 176,
+          "detail": "('/api/v1/evaluate', 200, '{\"event_id\":\"live\",\"tenant_id\":\"east\",\"account_id\":\"free\",\"bundle_id\":\"RB-035\",\"decision\":\"...nt\":1,\"window_amount_cents\":100.5,\"decided_at\":\"2026-12-27T03:15:11Z\",\"cache_generation\":1,\"idempotent_replay\":false}')\nassert 200 == 422"
+        }
+      ]
+    },
+    {
+      "id": "M04",
+      "file": "evaluator.py",
+      "description": "Ignore blocked countries",
+      "targeted_test": "test_outputs.py::test_10_blocked_country_rule_enforced",
+      "removed": "elif country in rules",
+      "added": "elif False and country in rules",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_10_blocked_country_rule_enforced",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 775,
+          "detail": "assert 'VELOCITY_AMOUNT' == 'BLOCKED_COUNTRY'\n  \n  - BLOCKED_COUNTRY\n  + VELOCITY_AMOUNT"
+        }
+      ]
+    },
+    {
+      "id": "M05",
+      "file": "evaluator.py",
+      "description": "Ignore checksum mismatch",
+      "targeted_test": "test_outputs.py::test_12_corrupted_bundle_rb033_rejected_without_mutation",
+      "removed": "if digest(raw) !=",
+      "added": "if False and digest(raw) !=",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_12_corrupted_bundle_rb033_rejected_without_mutation",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 176,
+          "detail": "('/api/v2/rules/activate', 200, '{\"activated_bundle_id\":\"RB-036\",\"previous_bundle_id\":\"RB-035\",\"version\":36,\"cache_generation\":2,\"active_bundles_count\":1}')\nassert 200 == 422"
+        }
+      ]
+    },
+    {
+      "id": "M06",
+      "file": "evaluator.py",
+      "description": "Fail to demote the sole active bundle",
+      "targeted_test": "test_outputs.py::test_14_atomic_activate_rb036_and_rollback_to_rb035",
+      "removed": "SET is_active=0,status='retired' WHERE is_active=1",
+      "added": "SET is_active=0,status='retired' WHERE is_active=1 AND (SELECT count(*) FROM rule_bundles WHERE is_active=1)>1",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_14_atomic_activate_rb036_and_rollback_to_rb035",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 905,
+          "detail": "assert [('RB-035', '...6', 'active')] == [('RB-036', 'active')]\n  \n  At index 0 diff: ('RB-035', 'active') != ('RB-036', 'active')\n  Left contains one more item: ('RB-036', 'active')\n  Use -v to get more diff"
+        }
+      ]
+    },
+    {
+      "id": "M07",
+      "file": "evaluator.py",
+      "description": "Treat outdated generation as fresh (retain four bindings)",
+      "targeted_test": "test_outputs.py::test_17_stale_generation_cache_row_never_trusted",
+      "removed": "AND generation=? AND expires_at>=?",
+      "added": "AND generation<=? AND expires_at>=?",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_17_stale_generation_cache_row_never_trusted",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 989,
+          "detail": "assert (0, 'ALLOW') == (1, 'ALLOW')\n  \n  At index 0 diff: 0 != 1\n  Use -v to get more diff"
+        }
+      ]
+    },
+    {
+      "id": "M08",
+      "file": "evaluator.py",
+      "description": "Ignore approved exemption",
+      "targeted_test": "test_outputs.py::test_16_approved_stale_cache_accounts_evaluate_allow",
+      "removed": "and not cleared",
+      "added": "and True",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_16_approved_stale_cache_accounts_evaluate_allow",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 958,
+          "detail": "assert 'BLOCK' == 'ALLOW'\n  \n  - ALLOW\n  + BLOCK"
+        }
+      ]
+    },
+    {
+      "id": "M09",
+      "file": "evaluator.py",
+      "description": "Miss equality at amount threshold",
+      "targeted_test": "test_outputs.py::test_06_rollback_burst_accounts_all_blocked",
+      "removed": "total >= rules[\"amount_threshold_cents\"]",
+      "added": "total > rules[\"amount_threshold_cents\"]",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_06_rollback_burst_accounts_all_blocked",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 709,
+          "detail": "assert 'CLEAN' == 'VELOCITY_AMOUNT'\n  \n  - VELOCITY_AMOUNT\n  + CLEAN"
+        }
+      ]
+    },
+    {
+      "id": "M10",
+      "file": "evaluator.py",
+      "description": "Miss equality at count threshold",
+      "targeted_test": "test_outputs.py::test_06_rollback_burst_accounts_all_blocked",
+      "removed": "count >= rules[\"count_threshold\"]",
+      "added": "count > rules[\"count_threshold\"]",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_06_rollback_burst_accounts_all_blocked",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 711,
+          "detail": "assert 'CLEAN' == 'VELOCITY_COUNT'\n  \n  - VELOCITY_COUNT\n  + CLEAN"
+        }
+      ]
+    },
+    {
+      "id": "M11",
+      "file": "recovery.py",
+      "description": "Double count retries in buckets but keep verdict uniqueness",
+      "targeted_test": "test_outputs.py::test_08_monotonic_bucket_integer_conservation_exact",
+      "removed": "stats[\"duplicate_count\"] += 1",
+      "added": "c.execute(\"UPDATE monotonic_buckets SET event_count=event_count+1 WHERE tenant_id=? AND account_id=? AND bucket_start=?\", (event[\"tenant_id\"],event[\"account_id\"],event[\"event_ts\"]//10*10))",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_08_monotonic_bucket_integer_conservation_exact",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 457,
+          "detail": "monotonic_buckets\nassert [('tenant_alp...6709150), ...] == [('tenant_alp...6709150), ...]\n  \n  At index 0 diff: ('tenant_alpha', 'ACC-0001', 1766708200, 2, 23526, 1766708200) != ('tenant_alpha', 'ACC-0001', 1766708200, 1, 23526, 1766708200)\n  Use -v to get more diff"
+        }
+      ]
+    },
+    {
+      "id": "M12",
+      "file": "recovery.py",
+      "description": "Select oldest active rule",
+      "targeted_test": "test_outputs.py::test_11_repair_resolves_split_brain_to_single_rb035",
+      "removed": "ORDER BY version DESC,bundle_id ASC",
+      "added": "ORDER BY version ASC,bundle_id ASC",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_11_repair_resolves_split_brain_to_single_rb035",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 805,
+          "detail": "assert {'cache_gener..._cleared': 18} == {'chosen_bund...eneration': 1}\n  \n  Omitting 3 identical items, use -vv to show\n  Differing items:\n  {'chosen_bundle_id': 'RB-034'} != {'chosen_bundle_id': 'RB-035'}\n  Use -v to get more diff"
+        }
+      ]
+    },
+    {
+      "id": "M13",
+      "file": "evaluator.py",
+      "description": "Do not clear approved blocks at repair",
+      "targeted_test": "test_outputs.py::test_11_repair_resolves_split_brain_to_single_rb035",
+      "removed": "    clear_cache(c, gen)",
+      "added": "    if reason!='BASELINE': clear_cache(c, gen)",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_11_repair_resolves_split_brain_to_single_rb035",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 811,
+          "detail": "assert 0 == 18\n"
+        }
+      ]
+    },
+    {
+      "id": "M14",
+      "file": "recovery.py",
+      "description": "Re-read first batch on resume",
+      "targeted_test": "test_outputs.py::test_20_resumable_replay_matches_full_replay",
+      "removed": "pos = cursor(c)",
+      "added": "pos = 0 if resume and not stats['batches_run'] else cursor(c)",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_20_resumable_replay_matches_full_replay",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 1095,
+          "detail": "assert ('paused', 250, 0, 250) == ('paused', 750, 250, 0)\n  \n  At index 1 diff: 250 != 750\n  Use -v to get more diff"
+        }
+      ]
+    },
+    {
+      "id": "M15",
+      "file": "recovery.py",
+      "description": "Drop malformed source rows",
+      "targeted_test": "test_outputs.py::test_24_malformed_events_quarantined_with_hash_and_redaction",
+      "removed": "reject(c, raw, reason, raw[\"id\"])",
+      "added": "pass",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_24_malformed_events_quarantined_with_hash_and_redaction",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 1241,
+          "detail": "assert [] == [(2776, 'EVT-...a6b4bd'), ...]\n  \n  Right contains 25 more items, first extra item: (2776, 'EVT-BAD-001', 'tenant_alpha', 'INVALID_JSON', '3d2318f6e39bd685a9903ca2b990611d97abb7831aad714f63b38cc4be0b0dc4')\n  Use -v to get more diff"
+        }
+      ]
+    },
+    {
+      "id": "M16",
+      "file": "redaction.py",
+      "description": "Disable ID replacement",
+      "targeted_test": "test_outputs.py::test_18_resolve_pending_appeal_bumps_generation_and_clears_block",
+      "removed": "(?P<ID>",
+      "added": "(?P<ID>(?!)",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_18_resolve_pending_appeal_bumps_generation_and_clears_block",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 1037,
+          "detail": "assert {'Phone': '[R..._TOKEN]', ...} == {'secret': '[...TOKEN]'], ...}\n  \n  Omitting 4 identical items, use -vv to show\n  Differing items:\n  {'ok': ['keep', '[REDACTED_PHONE]', '[REDACTED_CARD]X [REDACTED_CARD]x [REDACTED_CARD] [REDACTED_CARD] [REDACTED_PHONE] [REDACTED_EMAIL] [REDACTED_TOKEN] [RED"
+        }
+      ]
+    },
+    {
+      "id": "M17",
+      "file": "redaction.py",
+      "description": "Disable phone replacement",
+      "targeted_test": "test_outputs.py::test_26_diagnose_endpoint_recursively_redacts_pii",
+      "removed": "(?P<PHONE>",
+      "added": "(?P<PHONE>(?!)",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_26_diagnose_endpoint_recursively_redacts_pii",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 1299,
+          "detail": "assert {'Phone': '[R..._TOKEN]', ...} == {'secret': '[...TOKEN]'], ...}\n  \n  Omitting 4 identical items, use -vv to show\n  Differing items:\n  {'ok': ['keep', 13912345678, '[REDACTED_ID] [REDACTED_ID] [REDACTED_ID] [REDACTED_CARD] 13912345678 [REDACTED_EMAIL] [REDACTED_TOKEN] [REDACTED_TOKEN]']} != {"
+        }
+      ]
+    },
+    {
+      "id": "M18",
+      "file": "redaction.py",
+      "description": "Disable CSV neutralization",
+      "targeted_test": "test_outputs.py::test_27_export_replay_diff_json_and_csv_formula_neutralized",
+      "removed": "if s.startswith(_CSV_DANGER_PREFIXES):",
+      "added": "if False:",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_27_export_replay_diff_json_and_csv_formula_neutralized",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 1344,
+          "detail": "assert [{'event_id':...W', ...}, ...] == [{'event_id':...W', ...}, ...]\n  \n  At index 848 diff: {'event_id': '=text,\"quoted\"\\nmore0', 'tenant_id': '=text,\"quoted\"\\nmore0', 'account_id': '=text,\"quoted\"\\nmore0', 'legacy_decision': '=text,\"quoted\"\\nmore0', 'legacy_reason_code': '=text,\"quoted\"\\nmore0 "
+        }
+      ]
+    },
+    {
+      "id": "M19",
+      "file": "app/main.py",
+      "description": "Bypass header conflict",
+      "targeted_test": "test_outputs.py::test_21_online_idempotency_replay_and_409_conflict",
+      "removed": "if header and header[\"request_hash\"] != h:",
+      "added": "if False:",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_21_online_idempotency_replay_and_409_conflict",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 176,
+          "detail": "('/api/v1/evaluate', 200, '{\"event_id\":\"other\",\"tenant_id\":\"east\",\"account_id\":\"free\",\"bundle_id\":\"RB-036\",\"decision\":..._count\":2,\"window_amount_cents\":2,\"decided_at\":\"2026-12-27T03:15:28Z\",\"cache_generation\":2,\"idempotent_replay\":false}')\nassert 200 == 409"
+        }
+      ]
+    },
+    {
+      "id": "M20",
+      "file": "app/main.py",
+      "description": "Allow terminal appeal resolution",
+      "targeted_test": "test_outputs.py::test_19_terminal_appeal_rejects_reresolve_409_and_404_missing",
+      "removed": "if row[\"status\"] != \"pending\":",
+      "added": "if False:",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_19_terminal_appeal_rejects_reresolve_409_and_404_missing",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 176,
+          "detail": "('/api/v2/appeals/APL-001/resolve', 200, '{\"appeal\":{\"appeal_id\":\"APL-001\",\"tenant_id\":\"tenant_alpha\",\"account_id\":\"AC...\":\"{\\\\\"id_card\\\\\":\\\\\"[REDACTED_ID]\\\\\",\\\\\"phone\\\\\":\\\\\"[REDACTED_PHONE]\\\\\",\\\\\"card_no\\\\\":\\\\\"[REDACTED_CARD]\\\\\",\\\\\"email')\nassert 200 == 409"
+        }
+      ]
+    },
+    {
+      "id": "M21",
+      "file": "app/main.py",
+      "description": "Force healthy status",
+      "targeted_test": "test_outputs.py::test_28_health_probe_honest_ok_and_degraded",
+      "removed": "healthy = all(checks.values())",
+      "added": "healthy = True",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_28_health_probe_honest_ok_and_degraded",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 176,
+          "detail": "('/health', 200, '{\"status\":\"ok\",\"db\":\"connected\",\"active_bundle_id\":null,\"active_bundles_count\":2,\"cache_generation\":..._single_valid\":false,\"generation_valid\":true,\"recovery_completed\":true,\"stale_cache_zero\":true,\"policy_current\":false')\nassert 200 == 503"
+        }
+      ]
+    },
+    {
+      "id": "M22",
+      "file": "app/main.py",
+      "description": "Return wrong malformed-event status",
+      "targeted_test": "test_outputs.py::test_25_online_malformed_json_returns_422_and_quarantines",
+      "removed": "{\"reason_code\": reason}, status_code=422",
+      "added": "{\"reason_code\": reason}, status_code=500",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_25_online_malformed_json_returns_422_and_quarantines",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 176,
+          "detail": "('/api/v1/evaluate', 500, '{\"reason_code\":\"INVALID_JSON\"}')\nassert 500 == 422"
+        }
+      ]
+    },
+    {
+      "id": "M23",
+      "file": "verification.py",
+      "description": "Claim success on corrupted state",
+      "targeted_test": "test_outputs.py::test_31_verify_rejects_corruption_even_with_live_events",
+      "removed": "valid=not out[\"errors\"]",
+      "added": "valid=True",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_31_verify_rejects_corruption_even_with_live_events",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 137,
+          "detail": "(0, {'verify': {'active_bundles_count': 1, 'errors': ['BUCKETS'], 'monotonic_bucket_amount_cents': 0, 'monotonic_bucket_event_count': 0, ...}})\nassert (0 != 0) == True\n"
+        }
+      ]
+    },
+    {
+      "id": "M24",
+      "file": "app/main.py",
+      "description": "Bypass event conflict with a new key",
+      "targeted_test": "test_outputs.py::test_21_online_idempotency_replay_and_409_conflict",
+      "removed": "if bound and bound[\"request_hash\"] != h:",
+      "added": "if False:",
+      "status": "KILLED",
+      "failures": [
+        {
+          "nodeid": "test_outputs.py::test_21_online_idempotency_replay_and_409_conflict",
+          "phase": "call",
+          "status": "failed",
+          "exception": "AssertionError",
+          "assertion": true,
+          "line": 176,
+          "detail": "('/api/v1/evaluate', 200, '{\"account_id\":\"free\",\"bundle_id\":\"RB-035\",\"cache_generation\":1,\"decided_at\":\"2026-12-27T03:...d\":\"live\",\"idempotent_replay\":true,\"reason_code\":\"CLEAN\",\"tenant_id\":\"east\",\"window_amount_cents\":1,\"window_count\":1}')\nassert 200 == 409"
+        }
+      ]
+    }
+  ]
+}

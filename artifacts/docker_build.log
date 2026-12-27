@@ -1,0 +1,134 @@
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.30kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+#2 DONE 0.1s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 492B done
+#3 DONE 0.0s
+
+#4 [1/9] FROM docker.io/library/python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+#4 resolve docker.io/library/python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f 0.0s done
+#4 CACHED
+
+#5 [internal] load build context
+#5 transferring context: 42.43kB done
+#5 DONE 0.0s
+
+#6 [2/9] RUN groupadd --system app && useradd --system --gid app --create-home app
+#6 DONE 0.4s
+
+#7 [3/9] WORKDIR /app
+#7 DONE 0.0s
+
+#8 [4/9] COPY requirements.lock /app/environment/requirements.lock
+#8 DONE 0.0s
+
+#9 [5/9] RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r /app/environment/requirements.lock
+#9 3.359 Collecting annotated-doc==0.0.7 (from -r /app/environment/requirements.lock (line 1))
+#9 3.923   Downloading annotated_doc-0.0.7-py3-none-any.whl (5.3 kB)
+#9 4.844 Collecting annotated-types==0.8.0 (from -r /app/environment/requirements.lock (line 4))
+#9 5.107   Downloading annotated_types-0.8.0-py3-none-any.whl (13 kB)
+#9 5.778 Collecting anyio==4.16.0 (from -r /app/environment/requirements.lock (line 7))
+#9 6.046   Downloading anyio-4.16.0-py3-none-any.whl (134 kB)
+#9 7.080 Collecting certifi==2026.11.20 (from -r /app/environment/requirements.lock (line 10))
+#9 7.439   Downloading certifi-2026.11.20-py3-none-any.whl (127 kB)
+#9 9.280 Collecting click==8.5.1 (from -r /app/environment/requirements.lock (line 13))
+#9 9.567   Downloading click-8.5.1-py3-none-any.whl (126 kB)
+#9 11.30 Collecting fastapi==0.168.5 (from -r /app/environment/requirements.lock (line 16))
+#9 11.63   Downloading fastapi-0.168.5-py3-none-any.whl (167 kB)
+#9 12.42 Collecting h11==0.16.0 (from -r /app/environment/requirements.lock (line 19))
+#9 12.78   Downloading h11-0.16.0-py3-none-any.whl (37 kB)
+#9 14.18 Collecting httpcore==1.0.9 (from -r /app/environment/requirements.lock (line 22))
+#9 14.51   Downloading httpcore-1.0.9-py3-none-any.whl (78 kB)
+#9 15.76 Collecting httpx==0.29.0 (from -r /app/environment/requirements.lock (line 25))
+#9 16.16   Downloading httpx-0.29.0-py3-none-any.whl (73 kB)
+#9 17.86 Collecting idna==3.22 (from -r /app/environment/requirements.lock (line 28))
+#9 18.38   Downloading idna-3.22-py3-none-any.whl (70 kB)
+#9 19.24 Collecting iniconfig==2.3.1 (from -r /app/environment/requirements.lock (line 31))
+#9 19.54   Downloading iniconfig-2.3.1-py3-none-any.whl (7.6 kB)
+#9 20.42 Collecting opentelemetry-api==1.46.2 (from -r /app/environment/requirements.lock (line 34))
+#9 21.00   Downloading opentelemetry_api-1.46.2-py3-none-any.whl (66 kB)
+#9 22.07 Collecting packaging==26.4 (from -r /app/environment/requirements.lock (line 37))
+#9 22.58   Downloading packaging-26.4-py3-none-any.whl (140 kB)
+#9 24.05 Collecting pluggy==1.7.0 (from -r /app/environment/requirements.lock (line 40))
+#9 24.48   Downloading pluggy-1.7.0-py3-none-any.whl (27 kB)
+#9 26.55 Collecting pydantic==2.14.4 (from -r /app/environment/requirements.lock (line 43))
+#9 26.86   Downloading pydantic-2.14.4-py3-none-any.whl (494 kB)
+#9 29.46 Collecting pydantic-core==2.50.5 (from -r /app/environment/requirements.lock (line 46))
+#9 29.75   Downloading pydantic_core-2.50.5-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl (2.1 MB)
+#9 31.30      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.1/2.1 MB 1.5 MB/s  0:00:01
+#9 32.03 Collecting pygments==2.21.1 (from -r /app/environment/requirements.lock (line 187))
+#9 32.35   Downloading pygments-2.21.1-py3-none-any.whl (1.3 MB)
+#9 32.92      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.3/1.3 MB 42.8 MB/s  0:00:00
+#9 33.70 Collecting pytest==9.2.0 (from -r /app/environment/requirements.lock (line 190))
+#9 33.98   Downloading pytest-9.2.0-py3-none-any.whl (411 kB)
+#9 35.31 Collecting pytest-asyncio==1.5.0 (from -r /app/environment/requirements.lock (line 193))
+#9 35.60   Downloading pytest_asyncio-1.5.0-py3-none-any.whl (17 kB)
+#9 36.36 Collecting starlette==1.11.2 (from -r /app/environment/requirements.lock (line 196))
+#9 36.92   Downloading starlette-1.11.2-py3-none-any.whl (81 kB)
+#9 37.33 Collecting typing-extensions==4.16.0 (from -r /app/environment/requirements.lock (line 199))
+#9 37.89   Downloading typing_extensions-4.16.0-py3-none-any.whl (45 kB)
+#9 38.56 Collecting typing-inspection==0.4.5 (from -r /app/environment/requirements.lock (line 202))
+#9 38.91   Downloading typing_inspection-0.4.5-py3-none-any.whl (14 kB)
+#9 39.97 Collecting uvicorn==0.58.0 (from -r /app/environment/requirements.lock (line 205))
+#9 40.26   Downloading uvicorn-0.58.0-py3-none-any.whl (89 kB)
+#9 40.96 Installing collected packages: typing-extensions, pygments, pluggy, packaging, iniconfig, idna, h11, click, certifi, annotated-types, annotated-doc, uvicorn, typing-inspection, pytest, pydantic-core, opentelemetry-api, httpcore, anyio, starlette, pytest-asyncio, pydantic, httpx, fastapi
+#9 42.52 
+#9 42.52 Successfully installed annotated-doc-0.0.7 annotated-types-0.8.0 anyio-4.16.0 certifi-2026.11.20 click-8.5.1 fastapi-0.168.5 h11-0.16.0 httpcore-1.0.9 httpx-0.29.0 idna-3.22 iniconfig-2.3.1 opentelemetry-api-1.46.2 packaging-26.4 pluggy-1.7.0 pydantic-2.14.4 pydantic-core-2.50.5 pygments-2.21.1 pytest-9.2.0 pytest-asyncio-1.5.0 starlette-1.11.2 typing-extensions-4.16.0 typing-inspection-0.4.5 uvicorn-0.58.0
+#9 42.52 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#9 42.52 
+#9 42.52 [notice] A new release of pip is available: 26.2.2 -> 26.3.1
+#9 42.52 [notice] To update, run: pip install --upgrade pip
+#9 DONE 42.7s
+
+#10 [6/9] COPY seed_data.py /app/environment/seed_data.py
+#10 DONE 0.0s
+
+#11 [7/9] COPY workspace /app/workspace
+#11 DONE 0.0s
+
+#12 [8/9] RUN mkdir -p /app/data /logs/verifier &&     python3 /app/environment/seed_data.py --db /app/data/risk_engine_fix.db --seed 20261227 --manifest /app/data/seed_manifest.json &&     chown -R app:app /app/data /app/workspace
+#12 0.281 {
+#12 0.281   "seed": 20261227,
+#12 0.281   "content_sha256": "bc4ea32475c68feca04198d4a473ae3c7043bfebb71564c4ced6279efb3289f1",
+#12 0.281   "tables": {
+#12 0.281     "risk_events": 2800,
+#12 0.281     "sliding_counters": 380,
+#12 0.281     "rule_bundles": 36,
+#12 0.281     "cache_entries": 88,
+#12 0.281     "verdicts": 2775,
+#12 0.281     "false_positive_appeals": 95
+#12 0.281   },
+#12 0.281   "distinct_accounts": 380,
+#12 0.281   "rollback_events": 60,
+#12 0.281   "malformed_events": 25,
+#12 0.281   "duplicate_events": 80,
+#12 0.281   "stale_cache_approved_accounts": 18,
+#12 0.281   "split_brain_active_bundles": [
+#12 0.281     "RB-034",
+#12 0.281     "RB-035"
+#12 0.281   ]
+#12 0.281 }
+#12 DONE 0.3s
+
+#13 [9/9] WORKDIR /app/workspace
+#13 DONE 0.0s
+
+#14 exporting to image
+#14 exporting layers
+#14 exporting layers 0.8s done
+#14 exporting manifest sha256:4cd2e343daa30068dad9706c9f697fa8486703b4e2de5e8ac1ed6d1585039b39 done
+#14 exporting config sha256:aa93da24e9160afe5642a16df437cecc506172768f41a3957c5d0e6d6dfed71c done
+#14 exporting attestation manifest sha256:1cb2ce5a44df0b24cfad7cbc7b7eda7d7a5db366d15795b4dfde04ab6507b3ca 0.0s done
+#14 exporting manifest list sha256:2a43119476109f39252a80a214a33ee2fa1627daaa05191b9414e1fa9909ba65 done
+#14 naming to docker.io/library/risk-engine-fix-env:latest done
+#14 unpacking to docker.io/library/risk-engine-fix-env:latest
+#14 unpacking to docker.io/library/risk-engine-fix-env:latest 0.6s done
+#14 DONE 1.5s
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/pbrk3jdymmwnnbkocebxxl60j

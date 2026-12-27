@@ -1,0 +1,11 @@
+{
+  "started_at_utc": "2026-12-27T03:20:13.538217+00:00",
+  "finished_at_utc": "2026-12-27T03:20:26.789435+00:00",
+  "exit_code": 0,
+  "reward": 1.0,
+  "passed_tests": 32,
+  "failed_tests": 0,
+  "error_tests": 0,
+  "skipped_tests": 0,
+  "status": "PASSED"
+}

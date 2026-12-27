@@ -1,0 +1,394 @@
+"""Single-writer recovery, frozen replay epoch and read-only inspection."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import sqlite3
+import uuid
+from contextlib import closing, contextmanager
+
+from .db import (
+    connect,
+    ensure_target_schema,
+    exists,
+    get_current_generation,
+    transaction,
+    utc_now,
+)
+from .evaluator import (
+    LIMIT,
+    activate,
+    canonical,
+    clear_cache,
+    count_stale_cache,
+    current,
+    evaluate,
+    normalize,
+    parse_rules,
+    positive,
+    reject,
+)
+from .redaction import redact_value
+
+
+def diagnose(c):
+    active = [
+        r[0]
+        for r in c.execute(
+            "SELECT bundle_id FROM rule_bundles WHERE is_active=1 ORDER BY version,bundle_id"
+        )
+    ]
+    resets = [
+        r[0]
+        for r in c.execute(
+            "SELECT account_id FROM sliding_counters WHERE reset_count>0 ORDER BY account_id,tenant_id"
+        )
+    ]
+    duplicates = c.execute(
+        "SELECT count(*) FROM (SELECT event_id FROM risk_events GROUP BY event_id HAVING count(*)>1)"
+    ).fetchone()[0]
+    malformed = sum(
+        bool(normalize(dict(r))[1]) for r in c.execute("SELECT * FROM risk_events")
+    )
+    return redact_value(
+        {
+            "active_bundles": active,
+            "active_bundles_count": len(active),
+            "split_brain_detected": len(active) != 1,
+            "rollback_reset_accounts": resets,
+            "rollback_reset_count": len(resets),
+            "stale_cache_count": count_stale_cache(c),
+            "malformed_events_count": malformed,
+            "quarantine_count": c.execute(
+                "SELECT count(*) FROM quarantine_events"
+            ).fetchone()[0]
+            if exists(c, "quarantine_events")
+            else 0,
+            "duplicate_event_ids_count": duplicates,
+            "cache_generation": get_current_generation(c),
+        }
+    )
+
+
+def fingerprint(c):
+    h = hashlib.sha256()
+    for r in c.execute("SELECT * FROM risk_events ORDER BY id"):
+        h.update(canonical(tuple(r)).encode())
+    return h.hexdigest()
+
+
+def boundary(c):
+    return c.execute("SELECT coalesce(max(id),0) FROM risk_events").fetchone()[0]
+
+
+def cursor(c):
+    row = c.execute(
+        "SELECT last_event_id_rowid FROM recovery_checkpoints WHERE checkpoint_key='replay_cursor'"
+    ).fetchone()
+    return row[0] if row else 0
+
+
+def ready(c):
+    required = set(
+        "risk_events monotonic_buckets rule_bundles bundle_activations cache_generations verdicts false_positive_appeals recovery_runs recovery_checkpoints replay_diffs quarantine_events idempotency_keys audit_events health_probes cache_entries _epoch _bindings _live _live_rejections _policies _legacy_verdicts_snapshot".split()
+    )
+    if not required.issubset(
+        {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    ):
+        return False
+    epoch = c.execute("SELECT * FROM _epoch").fetchone()
+    return bool(
+        epoch
+        and epoch["completed"]
+        and epoch["boundary"] == boundary(c) == cursor(c)
+        and c.execute(
+            "SELECT 1 FROM recovery_runs WHERE stage='replay' AND status='completed'"
+        ).fetchone()
+    )
+
+
+def repair(c):
+    with transaction(c):
+        epoch = c.execute("SELECT * FROM _epoch").fetchone()
+        stale = count_stale_cache(c)
+        baseline = not epoch
+        reconcile = baseline or (
+            epoch["completed"]
+            and c.execute(
+                "SELECT count(*) FROM rule_bundles WHERE is_active=1"
+            ).fetchone()[0]
+            > 1
+        )
+        if reconcile:
+            rows = c.execute(
+                "SELECT * FROM rule_bundles WHERE is_active=1 ORDER BY version DESC,bundle_id ASC"
+            ).fetchall()
+            target = next((row for row in rows if parse_rules(row)), None)
+            if not target:
+                raise RuntimeError("NO_VALID_ACTIVE")
+            activate(c, target, None, "recovery_cli", "BASELINE")
+            gen = get_current_generation(c)
+        else:
+            target, gen = current(c)
+            clear_cache(c, gen)
+        if baseline:
+            c.execute("""CREATE TABLE _legacy_verdicts_snapshot AS SELECT event_id,decision,reason_code,bundle_id
+                FROM verdicts WHERE id IN (SELECT min(id) FROM verdicts GROUP BY event_id)""")
+            c.execute(
+                "CREATE UNIQUE INDEX legacy_event ON _legacy_verdicts_snapshot(event_id)"
+            )
+            c.execute("DELETE FROM verdicts")
+            c.execute("DELETE FROM idempotency_keys")
+            c.execute("CREATE UNIQUE INDEX unique_verdict ON verdicts(event_id)")
+            c.execute(
+                "INSERT INTO _epoch VALUES(1,?,?,?,0)",
+                (gen, boundary(c), fingerprint(c)),
+            )
+        return {
+            "chosen_bundle_id": target["bundle_id"],
+            "reconciled_bundle": bool(reconcile),
+            "stale_cache_cleared": stale,
+            "cache_generation": gen,
+        }
+
+
+def classify(old, new):
+    if not old:
+        return "DECISION_CHANGED"
+    if old["decision"] != new["decision"]:
+        return {"ALLOW": "MISSED_BLOCK", "BLOCK": "FALSE_POSITIVE_CLEARED"}.get(
+            old["decision"], "DECISION_CHANGED"
+        )
+    if old["bundle_id"] != new["bundle_id"]:
+        return "BUNDLE_ALIGNED"
+    return None
+
+
+def process(c, raw, bundle, rules, gen, stats):
+    event, reason = normalize(raw)
+    if event:
+        if c.execute(
+            "SELECT 1 FROM _bindings WHERE event_id=?", (event["event_id"],)
+        ).fetchone():
+            stats["duplicate_count"] += 1
+            return
+        try:
+            out = evaluate(c, event, bundle, rules, gen, raw["id"])
+        except OverflowError:
+            reason = "INVALID_EVENT"
+    if reason:
+        reject(c, raw, reason, raw["id"])
+        stats["quarantined_count"] += 1
+        return
+    stats["processed_count"] += 1
+    old = c.execute(
+        "SELECT decision,reason_code,bundle_id FROM _legacy_verdicts_snapshot WHERE event_id=?",
+        (event["event_id"],),
+    ).fetchone()
+    kind = classify(old, out)
+    if kind:
+        c.execute(
+            """INSERT INTO replay_diffs(run_id,event_id,tenant_id,account_id,legacy_decision,
+            legacy_reason_code,legacy_bundle_id,new_decision,new_reason_code,new_bundle_id,diff_type,created_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                stats["run_id"],
+                event["event_id"],
+                event["tenant_id"],
+                event["account_id"],
+                *(tuple(old) if old else (None, None, None)),
+                out["decision"],
+                out["reason_code"],
+                out["bundle_id"],
+                kind,
+                utc_now(),
+            ),
+        )
+        stats["diff_count"] += 1
+
+
+def new_run(c, stage, size):
+    rid = uuid.uuid4().hex
+    c.execute(
+        """INSERT INTO recovery_runs(run_id,stage,status,batch_size,processed_count,quarantined_count,
+        duplicate_count,diff_count,started_at) VALUES(?,?,'running',?,0,0,0,0,?)""",
+        (rid, stage, size, utc_now()),
+    )
+    return rid
+
+
+def save(c, rid, status, stats, summary):
+    c.execute(
+        """UPDATE recovery_runs SET status=?,processed_count=?,quarantined_count=?,duplicate_count=?,
+        diff_count=?,finished_at=?,summary_json=? WHERE run_id=?""",
+        (
+            status,
+            stats["processed_count"],
+            stats["quarantined_count"],
+            stats["duplicate_count"],
+            stats["diff_count"],
+            None if status == "running" else utc_now(),
+            canonical(summary),
+            rid,
+        ),
+    )
+
+
+def replay(c, size, resume, limit, parent, out):
+    rid = new_run(c, "replay", size)
+    stats = {
+        "run_id": rid,
+        "status": "running",
+        "batches_run": 0,
+        "processed_count": 0,
+        "quarantined_count": 0,
+        "duplicate_count": 0,
+        "diff_count": 0,
+    }
+    while stats["status"] == "running":
+        with transaction(c):
+            ep = c.execute("SELECT * FROM _epoch").fetchone()
+            bundle, gen = current(c)
+            end = ep["boundary"]
+            pos = cursor(c)
+            # Both modes continue the durable prefix; a completed epoch is a no-op.
+            if not stats["batches_run"]:
+                if fingerprint(c) != ep["digest"]:
+                    raise RuntimeError("INPUT_CHANGED")
+                rules = parse_rules(bundle)
+            if boundary(c) != end or (not ep["completed"] and gen != ep["generation"]):
+                raise RuntimeError("EPOCH_CHANGED")
+            if pos < end and limit != 0:
+                for r in c.execute(
+                    "SELECT * FROM risk_events WHERE id>? AND id<=? ORDER BY id LIMIT ?",
+                    (pos, end, size),
+                ):
+                    process(c, dict(r), bundle, rules, gen, stats)
+                    pos = r["id"]
+                stats["batches_run"] += 1
+            if (
+                pos != cursor(c)
+                or not c.execute(
+                    "SELECT 1 FROM recovery_checkpoints WHERE checkpoint_key='replay_cursor'"
+                ).fetchone()
+            ):
+                c.execute(
+                    """INSERT INTO recovery_checkpoints VALUES('replay_cursor',?,?,?)
+                    ON CONFLICT(checkpoint_key) DO UPDATE SET last_event_id_rowid=excluded.last_event_id_rowid,
+                    batch_size=excluded.batch_size,updated_at=excluded.updated_at
+                    WHERE last_event_id_rowid<excluded.last_event_id_rowid""",
+                    (pos, size, utc_now()),
+                )
+            if pos == end:
+                if fingerprint(c) != ep["digest"]:
+                    raise RuntimeError("INPUT_CHANGED")
+                c.execute("UPDATE _epoch SET completed=1")
+                stats["status"] = "completed"
+            elif stats["batches_run"] == limit:
+                stats["status"] = "paused"
+            stats.update(checkpoint_rowid=pos, max_event_rowid=end)
+            save(c, rid, stats["status"], stats, stats)
+            if parent:
+                save(c, parent, "running", stats, {**out, "replay": stats})
+    return stats
+
+
+@contextmanager
+def writer(c):
+    # OS lease releases on crash. Never hold a SQLite write lock across batches.
+    path = c.execute("PRAGMA database_list").fetchone()[2]
+    with open(path + ".recovery.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        ensure_target_schema(c)
+        c.execute(
+            "UPDATE recovery_runs SET status='abandoned',finished_at=? WHERE status='running'",
+            (utc_now(),),
+        )
+        try:
+            yield
+        except BaseException:
+            c.execute(
+                "UPDATE recovery_runs SET status='failed',summary_json=CASE WHEN stage='replay' AND summary_json IS NOT NULL THEN json_set(summary_json,'$.status','failed') ELSE summary_json END,finished_at=? WHERE status='running'",
+                (utc_now(),),
+            )
+            raise
+
+
+def options(size, resume, limit):
+    return (
+        positive(size)
+        and type(resume) is bool
+        and (limit is None or type(limit) is int and 0 <= limit <= LIMIT)
+    )
+
+
+def run(c, stage, size=200, resume=False, limit=None):
+    from .verification import verify
+
+    if not options(size, resume, limit):
+        raise ValueError("INVALID_OPTIONS")
+    if stage in ("diagnose", "verify"):
+        with transaction(c, read=True):
+            return {stage: diagnose(c) if stage == "diagnose" else verify(c)}
+    out = {}
+    with writer(c):
+        if stage == "init":
+            return {"init": {"initialized": True}}
+        parent = new_run(c, "all", size) if stage == "all" else None
+        if parent:
+            with transaction(c, read=True):
+                out["diagnose"] = diagnose(c)
+        if stage != "replay" or not c.execute("SELECT 1 FROM _epoch").fetchone():
+            result = repair(c)
+            if stage != "replay":
+                out["repair"] = result
+        if stage == "repair":
+            return out
+        stats = out["replay"] = replay(c, size, resume, limit, parent, out)
+        if parent:
+            with transaction(c):
+                out["verify"] = verify(c)
+                status = (
+                    "paused"
+                    if stats["status"] == "paused"
+                    else "completed"
+                    if out["verify"]["valid"]
+                    else "failed"
+                )
+                save(c, parent, status, stats, out)
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--stage",
+        required=True,
+        choices=["init", "diagnose", "repair", "replay", "verify", "all"],
+    )
+    parser.add_argument("--db", required=True)
+    parser.add_argument("--batch-size", type=int, default=200)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--max-batches", type=int)
+    a = parser.parse_args()
+    try:
+        with closing(connect(a.db, readonly=a.stage in ("diagnose", "verify"))) as c:
+            out = run(c, a.stage, a.batch_size, a.resume, a.max_batches)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        print(
+            json.dumps(
+                {
+                    "error": str(exc)
+                    if isinstance(exc, RuntimeError)
+                    else "RECOVERY_FAILED"
+                }
+            )
+        )
+        return 1
+    print(canonical(out))
+    return int("verify" in out and not out["verify"]["valid"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
